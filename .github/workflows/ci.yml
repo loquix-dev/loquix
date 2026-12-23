@@ -13,6 +13,17 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Browsers and their system libraries come preinstalled in the Playwright
+    # image. Installing them with --with-deps pulls the WebKit dependencies
+    # from the runner's apt mirror, which has stalled jobs for up to an hour.
+    # Keep the tag in step with the playwright version in packages/core.
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble
+    # Container steps default to sh; the scripts below rely on bash.
+    defaults:
+      run:
+        shell: bash
     strategy:
       matrix:
         node-version: [20]
@@ -20,6 +31,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # The container runs as root and the workspace belongs to the runner
+      # user, so git refuses to touch the repository without this.
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -39,8 +55,10 @@ jobs:
       - name: Format check
         run: pnpm format:check
 
+      # A no-op while the image matches the installed playwright version;
+      # downloads the right browsers if a dependency bump got ahead of the tag.
       - name: Install Playwright browsers
-        run: pnpm --filter @loquix/core exec playwright install --with-deps chromium webkit
+        run: pnpm --filter @loquix/core exec playwright install chromium webkit
 
       - name: Build core
         run: pnpm --filter @loquix/core build
