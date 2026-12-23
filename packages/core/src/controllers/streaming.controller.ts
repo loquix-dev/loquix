@@ -1,5 +1,5 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
-import { ChangeNotifier, isControllerHost } from './change-notifier.js';
+import { ChangeNotifier, isControllerHost } from '../utility/change-notifier.js';
 
 export type StreamingState = 'idle' | 'connecting' | 'streaming' | 'paused' | 'complete' | 'error';
 
@@ -119,11 +119,10 @@ export class StreamingController implements ReactiveController {
 
   /**
    * Listen for changes. The listener is called with no arguments after every
-   * chunk and state change, not on subscribe. Returns an unsubscribe function.
+   * chunk and state change, not on subscribe. Returns an unsubscribe function. Bound to the
+   * instance, so it can be passed on directly (e.g. to `useSyncExternalStore`).
    */
-  subscribe(listener: () => void): () => void {
-    return this._notifier.subscribe(listener);
-  }
+  readonly subscribe = (listener: () => void): (() => void) => this._notifier.subscribe(listener);
 
   /**
    * Abort the stream, drop every listener and detach from the host, if any.

@@ -1293,3 +1293,33 @@ describe('AgentController host-free', () => {
     expect(host.removed).to.deep.equal([agent]);
   });
 });
+
+describe('AgentController host-free review fixes', () => {
+  it('subscribe works when passed detached', async () => {
+    const agent = new AgentController(new MockProvider());
+    const { subscribe } = agent;
+    let calls = 0;
+
+    const unsubscribe = subscribe(() => calls++);
+    await agent.send('Hi');
+    await waitFor(() => agent.state === 'complete');
+    unsubscribe();
+
+    expect(calls).to.be.greaterThan(0);
+  });
+
+  it('keeps streaming chunk notifications after dispose and resubscribe', async () => {
+    const provider = new MockProvider();
+    provider.responseChunks = ['a', 'b', 'c'];
+    const agent = new AgentController(provider);
+    agent.dispose();
+    const texts: string[] = [];
+    agent.subscribe(() => texts.push(agent.currentResponseText));
+
+    await agent.send('Hi');
+    await waitFor(() => agent.state === 'complete');
+
+    expect(texts).to.include('a');
+    expect(texts).to.include('ab');
+  });
+});

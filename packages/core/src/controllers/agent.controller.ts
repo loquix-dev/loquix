@@ -1,6 +1,6 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import { StreamingController, sanitizeTimeoutMs } from './streaming.controller.js';
-import { ChangeNotifier, isControllerHost } from './change-notifier.js';
+import { ChangeNotifier, isControllerHost } from '../utility/change-notifier.js';
 import type {
   AgentProvider,
   AgentMessage,
@@ -204,19 +204,22 @@ export class AgentController implements ReactiveController {
   /**
    * Listen for changes. The listener is called with no arguments after every
    * state change and streamed chunk, not on subscribe. Returns an unsubscribe
-   * function.
+   * function. Bound to the instance, so it can be passed on directly
+   * (e.g. to `useSyncExternalStore`).
    */
-  subscribe(listener: () => void): () => void {
-    return this._notifier.subscribe(listener);
-  }
+  readonly subscribe = (listener: () => void): (() => void) => this._notifier.subscribe(listener);
 
   /**
    * Abort any in-flight send, drop every listener and detach from the host, if
-   * any. Safe to call more than once.
+   * any. Safe to call more than once. The controller stays usable: subscribe
+   * again and it streams as before (React StrictMode relies on this).
    */
   dispose(): void {
     this.abort();
-    this._streaming.dispose();
+    // abort(), not dispose(): disposing the inner stream would drop the
+    // forwarding listener wired in the constructor, and a reused agent would
+    // stop reporting chunks.
+    this._streaming.abort();
     this._notifier.clear();
     this._host?.removeController(this);
     this._host = undefined;

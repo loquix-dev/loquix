@@ -1,5 +1,5 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
-import { ChangeNotifier, isControllerHost } from './change-notifier.js';
+import { ChangeNotifier, isControllerHost } from '../utility/change-notifier.js';
 import type { Attachment } from '../types/index.js';
 import type { UploadProvider, UploadResult } from '../providers/upload-provider.js';
 
@@ -142,11 +142,10 @@ export class UploadController implements ReactiveController {
   /**
    * Listen for changes. The listener is called with no arguments after every
    * state, progress and queue change, not on subscribe. Returns an
-   * unsubscribe function.
+   * unsubscribe function. Bound to the instance, so it can be passed on
+   * directly (e.g. to `useSyncExternalStore`).
    */
-  subscribe(listener: () => void): () => void {
-    return this._notifier.subscribe(listener);
-  }
+  readonly subscribe = (listener: () => void): (() => void) => this._notifier.subscribe(listener);
 
   /**
    * Abort every upload, drop every listener and detach from the host, if any.

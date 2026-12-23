@@ -620,3 +620,16 @@ describe('StreamingController host-free', () => {
     expect(calls).to.equal(callsAtDispose);
   });
 });
+
+describe('StreamingController review fixes', () => {
+  it('subscribe works when passed detached', async () => {
+    const ctrl = new StreamingController();
+    const { subscribe } = ctrl;
+    let calls = 0;
+
+    subscribe(() => calls++);
+    await ctrl.connect(createStream(['a']));
+
+    expect(calls).to.be.greaterThan(0);
+  });
+});

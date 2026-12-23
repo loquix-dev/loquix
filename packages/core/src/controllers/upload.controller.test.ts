@@ -858,3 +858,17 @@ describe('UploadController host-free', () => {
     expect(host.removed).to.deep.equal([ctrl]);
   });
 });
+
+describe('UploadController review fixes', () => {
+  it('subscribe works when passed detached', async () => {
+    const ctrl = new UploadController(new MockProvider());
+    const { subscribe } = ctrl;
+    let calls = 0;
+
+    subscribe(() => calls++);
+    ctrl.add([createAttachment()]);
+    await wait(100);
+
+    expect(calls).to.be.greaterThan(0);
+  });
+});
