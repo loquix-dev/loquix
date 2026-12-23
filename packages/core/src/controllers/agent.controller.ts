@@ -1,5 +1,6 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import { StreamingController, sanitizeTimeoutMs } from './streaming.controller.js';
+import { ChangeNotifier, isControllerHost } from './change-notifier.js';
 import type {
   AgentProvider,
   AgentMessage,
@@ -81,6 +82,21 @@ function generateMessageId(): string {
  * Composes StreamingController internally for response streaming. Manages
  * conversation history, send lifecycle, abort, pause/resume, and payload limits.
  *
+ * The Lit host is optional. Without one, listen with `subscribe()` and clean
+ * up with `dispose()`:
+ *
+ * ```ts
+ * const agent = new AgentController(new MyAIProvider());
+ * const unsubscribe = agent.subscribe(() => {
+ *   render(agent.messages, agent.currentResponseText);
+ * });
+ * await agent.send('Hello');
+ * agent.dispose();
+ * ```
+ *
+ * Inside a `LitElement`, pass the element first and it re-renders on every
+ * change:
+ *
  * @example
  * ```ts
  * import { AgentController } from '@loquix/core/controllers/agent.controller';
@@ -99,7 +115,8 @@ function generateMessageId(): string {
  * ```
  */
 export class AgentController implements ReactiveController {
-  private _host: ReactiveControllerHost;
+  private _host: ReactiveControllerHost | undefined;
+  private _notifier: ChangeNotifier;
   private _provider: AgentProvider;
   private _streaming: StreamingController;
   private _options: AgentControllerOptions;
@@ -128,12 +145,22 @@ export class AgentController implements ReactiveController {
    */
   private _sendTimeoutId: ReturnType<typeof setTimeout> | undefined = undefined;
 
+  constructor(provider: AgentProvider, options?: AgentControllerOptions);
   constructor(
     host: ReactiveControllerHost,
     provider: AgentProvider,
-    options: AgentControllerOptions = {},
+    options?: AgentControllerOptions,
+  );
+  constructor(
+    hostOrProvider: ReactiveControllerHost | AgentProvider,
+    providerOrOptions?: AgentProvider | AgentControllerOptions,
+    maybeOptions?: AgentControllerOptions,
   ) {
+    const host = isControllerHost(hostOrProvider) ? hostOrProvider : undefined;
+    const provider = host ? (providerOrOptions as AgentProvider) : (hostOrProvider as AgentProvider);
+    const options = (host ? maybeOptions : (providerOrOptions as AgentControllerOptions)) ?? {};
     this._host = host;
+    this._notifier = new ChangeNotifier(host);
     this._provider = provider;
     this._options = {
       sendTimeout: 60_000,
@@ -144,7 +171,9 @@ export class AgentController implements ReactiveController {
     };
 
     // Compose StreamingController — delegates stream consumption
-    this._streaming = new StreamingController(host, {
+    // Built host-free: its changes reach the host and listeners through this
+    // controller's own notifier, subscribed below.
+    this._streaming = new StreamingController({
       onChunk: (chunk, accumulated) => {
         this._options.onResponseChunk?.(chunk, accumulated);
       },
@@ -165,8 +194,30 @@ export class AgentController implements ReactiveController {
         // 'complete' and 'error' are handled in onComplete/onError callbacks
       },
     });
+    this._streaming.subscribe(() => this._notifier.notify());
 
-    host.addController(this);
+    host?.addController(this);
+  }
+
+  /**
+   * Listen for changes. The listener is called with no arguments after every
+   * state change and streamed chunk, not on subscribe. Returns an unsubscribe
+   * function.
+   */
+  subscribe(listener: () => void): () => void {
+    return this._notifier.subscribe(listener);
+  }
+
+  /**
+   * Abort any in-flight send, drop every listener and detach from the host, if
+   * any. Safe to call more than once.
+   */
+  dispose(): void {
+    this.abort();
+    this._streaming.dispose();
+    this._notifier.clear();
+    this._host?.removeController(this);
+    this._host = undefined;
   }
 
   hostConnected(): void {
@@ -242,7 +293,7 @@ export class AgentController implements ReactiveController {
     };
     this._messages = [...this._messages, userMessage];
     this._options.onMessagesChange?.(this._messages);
-    this._host.requestUpdate();
+    this._notifier.notify();
 
     // Create abort controller for this send cycle.
     // Capture local signal ref — abort() nulls _abortController, but the catch
@@ -402,7 +453,7 @@ export class AgentController implements ReactiveController {
     this._streaming.reset();
     this._options.onMessagesChange?.(this._messages);
     this._setState('idle');
-    this._host.requestUpdate();
+    this._notifier.notify();
   }
 
   /**
@@ -417,7 +468,7 @@ export class AgentController implements ReactiveController {
     }
     this._messages = [...messages];
     this._options.onMessagesChange?.(this._messages);
-    this._host.requestUpdate();
+    this._notifier.notify();
   }
 
   /**
@@ -465,14 +516,14 @@ export class AgentController implements ReactiveController {
     this._setState('complete');
     this._options.onResponseComplete?.(assistantMessage);
     this._options.onMessagesChange?.(this._messages);
-    this._host.requestUpdate();
+    this._notifier.notify();
   }
 
   private _setState(state: AgentState): void {
     if (this._state !== state) {
       this._state = state;
       this._options.onStateChange?.(state);
-      this._host.requestUpdate();
+      this._notifier.notify();
     }
   }
 }
