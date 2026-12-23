@@ -19,6 +19,10 @@ jobs:
     # dependencies. Keep the tag in step with the playwright version.
     container:
       image: mcr.microsoft.com/playwright:v1.58.2-noble
+    # Container steps default to sh; the scripts below rely on bash.
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v4
