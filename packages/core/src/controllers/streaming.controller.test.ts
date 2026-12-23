@@ -1,5 +1,5 @@
 import { expect } from '@open-wc/testing';
-import type { ReactiveControllerHost } from 'lit';
+import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import { StreamingController, sanitizeTimeoutMs } from './streaming.controller.js';
 
 // Minimal mock host
@@ -520,5 +520,103 @@ describe('StreamingController', () => {
       timeoutCallCount,
       'connect() with no options must never call setTimeout for an idle timer',
     ).to.equal(0);
+  });
+});
+
+interface RecordingHost extends ReactiveControllerHost {
+  updates: number;
+  added: ReactiveController[];
+  removed: ReactiveController[];
+}
+
+function createRecordingHost(): RecordingHost {
+  return {
+    updates: 0,
+    added: [],
+    removed: [],
+    addController(controller: ReactiveController) {
+      this.added.push(controller);
+    },
+    removeController(controller: ReactiveController) {
+      this.removed.push(controller);
+    },
+    requestUpdate() {
+      this.updates++;
+    },
+    updateComplete: Promise.resolve(true),
+  };
+}
+
+/** A stream that emits one chunk and then stays open until cancelled. */
+function createOpenStream(first: string): ReadableStream<string> {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(first);
+    },
+  });
+}
+
+describe('StreamingController host-free', () => {
+  it('options-only constructor', async () => {
+    const chunks: string[] = [];
+    const ctrl = new StreamingController({ onChunk: chunk => chunks.push(chunk) });
+
+    await ctrl.connect(createStream(['a', 'b']));
+
+    expect(ctrl.text).to.equal('ab');
+    expect(chunks).to.deep.equal(['a', 'b']);
+  });
+
+  it('no-argument constructor works', async () => {
+    const ctrl = new StreamingController();
+
+    await ctrl.connect(createStream(['x']));
+
+    expect(ctrl.state).to.equal('complete');
+    expect(ctrl.text).to.equal('x');
+  });
+
+  it('subscribe is notified on chunks and state changes, reading new state', async () => {
+    const ctrl = new StreamingController();
+    const seen: Array<{ state: string; text: string }> = [];
+    ctrl.subscribe(() => seen.push({ state: ctrl.state, text: ctrl.text }));
+
+    await ctrl.connect(createStream(['a', 'b']));
+
+    expect(seen.map(s => s.text)).to.include('a');
+    expect(seen[seen.length - 1]).to.deep.equal({ state: 'complete', text: 'ab' });
+  });
+
+  it('with a host, notifies both host and listeners', async () => {
+    const host = createRecordingHost();
+    const ctrl = new StreamingController(host);
+    let calls = 0;
+    ctrl.subscribe(() => calls++);
+
+    await ctrl.connect(createStream(['a', 'b']));
+
+    expect(host.added).to.deep.equal([ctrl]);
+    expect(calls).to.be.greaterThan(0);
+    expect(host.updates).to.equal(calls);
+  });
+
+  it('dispose aborts, removes from host, and silences listeners', async () => {
+    const host = createRecordingHost();
+    const ctrl = new StreamingController(host);
+    let calls = 0;
+    ctrl.subscribe(() => calls++);
+    const done = ctrl.connect(createOpenStream('a'));
+    await new Promise(r => setTimeout(r, 20));
+    expect(ctrl.state).to.equal('streaming');
+
+    ctrl.dispose();
+    const callsAtDispose = calls;
+    ctrl.dispose();
+    await done;
+    await new Promise(r => setTimeout(r, 20));
+
+    expect(ctrl.state).to.equal('idle');
+    expect(host.removed).to.deep.equal([ctrl]);
+    expect(calls).to.equal(callsAtDispose);
   });
 });
