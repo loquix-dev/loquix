@@ -157,7 +157,9 @@ export class AgentController implements ReactiveController {
     maybeOptions?: AgentControllerOptions,
   ) {
     const host = isControllerHost(hostOrProvider) ? hostOrProvider : undefined;
-    const provider = host ? (providerOrOptions as AgentProvider) : (hostOrProvider as AgentProvider);
+    const provider = host
+      ? (providerOrOptions as AgentProvider)
+      : (hostOrProvider as AgentProvider);
     const options = (host ? maybeOptions : (providerOrOptions as AgentControllerOptions)) ?? {};
     this._host = host;
     this._notifier = new ChangeNotifier(host);

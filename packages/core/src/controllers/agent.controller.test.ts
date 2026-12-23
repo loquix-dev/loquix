@@ -1234,7 +1234,7 @@ describe('AgentController host-free', () => {
     window.onerror = () => true;
     try {
       await agent.send('Hi');
-    await waitFor(() => agent.state === 'complete');
+      await waitFor(() => agent.state === 'complete');
       await wait(0);
     } finally {
       window.onerror = previous;

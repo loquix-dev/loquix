@@ -119,7 +119,9 @@ export class UploadController implements ReactiveController {
     maybeOptions?: UploadControllerOptions,
   ) {
     const host = isControllerHost(hostOrProvider) ? hostOrProvider : undefined;
-    const provider = host ? (providerOrOptions as UploadProvider) : (hostOrProvider as UploadProvider);
+    const provider = host
+      ? (providerOrOptions as UploadProvider)
+      : (hostOrProvider as UploadProvider);
     const options = (host ? maybeOptions : (providerOrOptions as UploadControllerOptions)) ?? {};
     this._host = host;
     this._notifier = new ChangeNotifier(host);
