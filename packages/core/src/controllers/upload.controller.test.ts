@@ -1,5 +1,5 @@
 import { expect } from '@open-wc/testing';
-import type { ReactiveControllerHost } from 'lit';
+import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import { UploadController } from './upload.controller.js';
 import type { UploadProvider, UploadResult, UploadOptions } from '../providers/upload-provider.js';
 import type { Attachment } from '../types/index.js';
@@ -767,5 +767,94 @@ describe('UploadController', () => {
     // Verify no status update to 'complete' occurred
     const completeStatuses = updatedStatuses.filter(s => s === `${att.id}:complete`);
     expect(completeStatuses).to.have.length(0);
+  });
+});
+
+interface RecordingHost extends ReactiveControllerHost {
+  updates: number;
+  removed: ReactiveController[];
+}
+
+function createRecordingHost(): RecordingHost {
+  return {
+    updates: 0,
+    removed: [],
+    addController() {},
+    removeController(controller: ReactiveController) {
+      this.removed.push(controller);
+    },
+    requestUpdate() {
+      this.updates++;
+    },
+    updateComplete: Promise.resolve(true),
+  };
+}
+
+describe('UploadController host-free', () => {
+  it('uploads without a host', async () => {
+    const ctrl = new UploadController(new MockProvider());
+    const att = createAttachment();
+
+    ctrl.add([att]);
+    await wait(100);
+
+    expect(ctrl.state).to.equal('complete');
+    expect(ctrl.results.get(att.id)?.url).to.equal('https://cdn.example.com/test.png');
+  });
+
+  it('subscribe is notified through the lifecycle', async () => {
+    const ctrl = new UploadController(new MockProvider());
+    const states: string[] = [];
+    ctrl.subscribe(() => states.push(ctrl.state));
+
+    ctrl.add([createAttachment()]);
+    await wait(100);
+
+    expect(states).to.include('uploading');
+    expect(states[states.length - 1]).to.equal('complete');
+  });
+
+  it('with a host, notifies host and listeners', async () => {
+    const host = createRecordingHost();
+    const ctrl = new UploadController(host, new MockProvider());
+    let calls = 0;
+    ctrl.subscribe(() => calls++);
+
+    ctrl.add([createAttachment()]);
+    await wait(100);
+
+    expect(calls).to.be.greaterThan(0);
+    expect(host.updates).to.equal(calls);
+  });
+
+  it('dispose mid-flight', async () => {
+    const host = createRecordingHost();
+    const provider = new MockProvider();
+    provider.uploadDelay = 100;
+    const ctrl = new UploadController(host, provider);
+    let calls = 0;
+    ctrl.subscribe(() => calls++);
+    ctrl.add([createAttachment()]);
+    await wait(20);
+    expect(ctrl.activeCount).to.equal(1);
+
+    ctrl.dispose();
+    const callsAtDispose = calls;
+    await wait(150);
+
+    expect(provider.uploadCalls[0].options.signal?.aborted).to.equal(true);
+    expect(ctrl.activeCount).to.equal(0);
+    expect(calls).to.equal(callsAtDispose);
+    expect(host.removed).to.deep.equal([ctrl]);
+  });
+
+  it('dispose is idempotent', () => {
+    const host = createRecordingHost();
+    const ctrl = new UploadController(host, new MockProvider());
+
+    ctrl.dispose();
+    ctrl.dispose();
+
+    expect(host.removed).to.deep.equal([ctrl]);
   });
 });

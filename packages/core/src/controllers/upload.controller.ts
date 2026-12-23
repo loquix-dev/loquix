@@ -1,4 +1,5 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
+import { ChangeNotifier, isControllerHost } from './change-notifier.js';
 import type { Attachment } from '../types/index.js';
 import type { UploadProvider, UploadResult } from '../providers/upload-provider.js';
 
@@ -57,6 +58,23 @@ function _sanitizeInt(value: number | undefined, defaultValue: number, min: numb
  * Manages queue, concurrency, retry, abort, progress tracking, and URL validation.
  * Follows the same ReactiveController pattern as StreamingController.
  *
+ * The Lit host is optional. Without one, listen with `subscribe()` and clean
+ * up with `dispose()`:
+ *
+ * ```ts
+ * const uploads = new UploadController(new MyUploadProvider());
+ * const unsubscribe = uploads.subscribe(() => render(uploads.state, uploads.activeCount));
+ * uploads.add(attachments);
+ * uploads.dispose();
+ * ```
+ *
+ * `results` is a `Map` updated in place, so it keeps the same identity as
+ * uploads finish: it is not a valid snapshot for React `useSyncExternalStore`.
+ * Read `state`, `activeCount` or `queuedCount` there, or track attachments
+ * with `onAttachmentUpdate`.
+ *
+ * Inside a `LitElement`, pass the element first:
+ *
  * @example
  * ```ts
  * import { UploadController } from '@loquix/core/controllers/upload.controller';
@@ -71,7 +89,8 @@ function _sanitizeInt(value: number | undefined, defaultValue: number, min: numb
  * ```
  */
 export class UploadController implements ReactiveController {
-  private _host: ReactiveControllerHost;
+  private _host: ReactiveControllerHost | undefined;
+  private _notifier: ChangeNotifier;
   private _provider: UploadProvider;
   private _options: Required<
     Pick<UploadControllerOptions, 'concurrency' | 'maxRetries' | 'retryDelay' | 'uploadTimeout'>
@@ -88,12 +107,22 @@ export class UploadController implements ReactiveController {
   /** Tracks the latest known state of every attachment that passed through the controller */
   private _trackedAttachments: Map<string, Attachment> = new Map();
 
+  constructor(provider: UploadProvider, options?: UploadControllerOptions);
   constructor(
     host: ReactiveControllerHost,
     provider: UploadProvider,
-    options: UploadControllerOptions = {},
+    options?: UploadControllerOptions,
+  );
+  constructor(
+    hostOrProvider: ReactiveControllerHost | UploadProvider,
+    providerOrOptions?: UploadProvider | UploadControllerOptions,
+    maybeOptions?: UploadControllerOptions,
   ) {
+    const host = isControllerHost(hostOrProvider) ? hostOrProvider : undefined;
+    const provider = host ? (providerOrOptions as UploadProvider) : (hostOrProvider as UploadProvider);
+    const options = (host ? maybeOptions : (providerOrOptions as UploadControllerOptions)) ?? {};
     this._host = host;
+    this._notifier = new ChangeNotifier(host);
     this._provider = provider;
     this._options = {
       ...options,
@@ -105,7 +134,27 @@ export class UploadController implements ReactiveController {
       uploadTimeout: _sanitizeInt(options.uploadTimeout, 300_000, 1000),
     };
 
-    host.addController(this);
+    host?.addController(this);
+  }
+
+  /**
+   * Listen for changes. The listener is called with no arguments after every
+   * state, progress and queue change, not on subscribe. Returns an
+   * unsubscribe function.
+   */
+  subscribe(listener: () => void): () => void {
+    return this._notifier.subscribe(listener);
+  }
+
+  /**
+   * Abort every upload, drop every listener and detach from the host, if any.
+   * Safe to call more than once.
+   */
+  dispose(): void {
+    this.abortAll();
+    this._notifier.clear();
+    this._host?.removeController(this);
+    this._host = undefined;
   }
 
   hostConnected(): void {
@@ -269,7 +318,7 @@ export class UploadController implements ReactiveController {
     this._updateState();
     // Drain queue in case cancellation freed a concurrency slot
     this._drain();
-    this._host.requestUpdate();
+    this._notifier.notify();
   }
 
   /**
@@ -293,7 +342,7 @@ export class UploadController implements ReactiveController {
     this._active.clear();
 
     this._updateState();
-    this._host.requestUpdate();
+    this._notifier.notify();
   }
 
   /**
@@ -344,7 +393,7 @@ export class UploadController implements ReactiveController {
     item.attachment = uploading;
     this._trackedAttachments.set(id, uploading);
     this._options.onAttachmentUpdate?.(uploading);
-    this._host.requestUpdate();
+    this._notifier.notify();
 
     try {
       // Compose timeout signal with the per-file abort signal
@@ -359,7 +408,7 @@ export class UploadController implements ReactiveController {
           const updated: Attachment = { ...item.attachment, progress };
           item.attachment = updated;
           this._options.onAttachmentUpdate?.(updated);
-          this._host.requestUpdate();
+          this._notifier.notify();
         },
       });
 
@@ -387,7 +436,7 @@ export class UploadController implements ReactiveController {
       this._trackedAttachments.set(id, completed);
       this._options.onAttachmentUpdate?.(completed);
       this._options.onUploadComplete?.(completed, result);
-      this._host.requestUpdate();
+      this._notifier.notify();
     } catch (error) {
       this._active.delete(id);
       const err = error instanceof Error ? error : new Error(String(error));
@@ -424,7 +473,7 @@ export class UploadController implements ReactiveController {
       this._trackedAttachments.set(id, errored);
       this._options.onAttachmentUpdate?.(errored);
       this._options.onUploadError?.(errored, err);
-      this._host.requestUpdate();
+      this._notifier.notify();
     }
 
     // After each upload completes (success or error), try to drain more
@@ -473,7 +522,7 @@ export class UploadController implements ReactiveController {
     if (this._state !== state) {
       this._state = state;
       this._options.onStateChange?.(state);
-      this._host.requestUpdate();
+      this._notifier.notify();
     }
   }
 
