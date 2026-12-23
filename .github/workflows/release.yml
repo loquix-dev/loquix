@@ -14,9 +14,19 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # See ci.yml: the Playwright image saves the apt install of browser
+    # dependencies. Keep the tag in step with the playwright version.
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # The container runs as root and the workspace belongs to the runner
+      # user, so git refuses to touch the repository without this.
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -34,7 +44,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Playwright browsers
-        run: pnpm --filter @loquix/core exec playwright install --with-deps chromium webkit
+        run: pnpm --filter @loquix/core exec playwright install chromium webkit
 
       - name: Build
         run: pnpm build
@@ -63,8 +73,8 @@ jobs:
           set -euo pipefail
 
           # changeset publish returns as soon as npm accepts the upload, but the
-          # registry replica a consumer hits can still be serving the previous
-          # version for up to a minute. Dispatching before then makes the website
+          # registry can take a while to serve it: 0.7.0 of @loquix/core took
+          # eleven minutes. Dispatching before then makes the website
           # deploy fail on ERR_PNPM_NO_MATCHING_VERSION.
           #
           # Every published package is waited for by name. Reading the name from
@@ -74,10 +84,10 @@ jobs:
           packages=()
           while IFS= read -r line; do
             packages+=("$line")
-          done < <(echo "$PUBLISHED" | jq -r '.[] | "\(.name)@\(.version)"')
+          done < <(node -e 'for (const p of JSON.parse(process.env.PUBLISHED)) console.log(`${p.name}@${p.version}`)')
 
           for pkg in "${packages[@]}"; do
-            for attempt in $(seq 1 30); do
+            for attempt in $(seq 1 90); do
               if npm view "$pkg" version --prefer-online >/dev/null 2>&1; then
                 echo "$pkg is resolvable after $attempt attempt(s)"
                 continue 2
@@ -85,7 +95,7 @@ jobs:
               sleep 10
             done
 
-            echo "::error::$pkg was still not resolvable after five minutes"
+            echo "::error::$pkg was still not resolvable after fifteen minutes"
             exit 1
           done
 
@@ -94,7 +104,7 @@ jobs:
           # that does not include core must not dispatch at all: passing another
           # package's version would install a real but older core and commit the
           # downgrade.
-          core_version=$(echo "$PUBLISHED" | jq -r '.[] | select(.name == "@loquix/core") | .version')
+          core_version=$(node -e 'const core = JSON.parse(process.env.PUBLISHED).find((p) => p.name === "@loquix/core"); console.log(core ? core.version : "")')
           echo "core_version=$core_version" >> "$GITHUB_OUTPUT"
 
           if [ -z "$core_version" ]; then
