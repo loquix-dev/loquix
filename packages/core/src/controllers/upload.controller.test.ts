@@ -872,3 +872,98 @@ describe('UploadController review fixes', () => {
     expect(calls).to.be.greaterThan(0);
   });
 });
+
+describe('UploadController notifies every getter change', () => {
+  type Snapshot = { state: string; activeCount: number; queuedCount: number };
+
+  /** Record the getters at every notification. */
+  function track(ctrl: UploadController): Snapshot[] {
+    const snapshots: Snapshot[] = [];
+    ctrl.subscribe(() =>
+      snapshots.push({
+        state: ctrl.state,
+        activeCount: ctrl.activeCount,
+        queuedCount: ctrl.queuedCount,
+      }),
+    );
+    return snapshots;
+  }
+
+  function current(ctrl: UploadController): Snapshot {
+    return { state: ctrl.state, activeCount: ctrl.activeCount, queuedCount: ctrl.queuedCount };
+  }
+
+  it('add() notifies once when every slot is busy and the item is queued', () => {
+    const provider = new MockProvider();
+    provider.uploadDelay = 200;
+    const ctrl = new UploadController(provider, { concurrency: 1 });
+    ctrl.add([createAttachment()]);
+
+    const snapshots = track(ctrl);
+    ctrl.add([createAttachment()]);
+
+    expect(ctrl.queuedCount).to.equal(1);
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+    ctrl.dispose();
+  });
+
+  it('retry() notifies once when every slot is busy and the item is queued', async () => {
+    const provider = new MockProvider();
+    provider.uploadError = new Error('fail');
+    const ctrl = new UploadController(provider, { concurrency: 1, maxRetries: 0 });
+    const failed = createAttachment();
+    ctrl.add([failed]);
+    await wait(50);
+    expect(ctrl.state).to.equal('error');
+
+    provider.uploadError = null;
+    provider.uploadDelay = 200;
+    ctrl.add([createAttachment()]);
+    expect(ctrl.activeCount).to.equal(1);
+
+    const snapshots = track(ctrl);
+    ctrl.retry(failed.id);
+
+    expect(ctrl.queuedCount).to.equal(1);
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+    ctrl.dispose();
+  });
+
+  it('notifies once when a failed attempt schedules a retry', async () => {
+    const provider = new MockProvider();
+    provider.uploadError = new Error('fail');
+    const ctrl = new UploadController(provider, { maxRetries: 1, retryDelay: 500 });
+    ctrl.add([createAttachment()]);
+    expect(ctrl.activeCount).to.equal(1);
+
+    const snapshots = track(ctrl);
+    await wait(50);
+
+    expect(ctrl.activeCount).to.equal(0);
+    expect(ctrl.state).to.equal('uploading');
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+    ctrl.dispose();
+  });
+
+  it('notifies when a retry timer re-queues an item while every slot is busy', async () => {
+    const provider = new MockProvider();
+    provider.uploadError = new Error('fail');
+    const ctrl = new UploadController(provider, { concurrency: 1, maxRetries: 1, retryDelay: 60 });
+    ctrl.add([createAttachment()]);
+    await wait(30);
+    expect(ctrl.activeCount).to.equal(0);
+
+    // Fill the slot while the retry waits.
+    provider.uploadError = null;
+    provider.uploadDelay = 300;
+    ctrl.add([createAttachment()]);
+    expect(ctrl.activeCount).to.equal(1);
+
+    const snapshots = track(ctrl);
+    await wait(80);
+
+    expect(ctrl.queuedCount).to.equal(1);
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+    ctrl.dispose();
+  });
+});

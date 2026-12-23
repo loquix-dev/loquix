@@ -201,6 +201,7 @@ export class UploadController implements ReactiveController {
    * Valid files are queued and processing begins immediately.
    */
   add(attachments: Attachment[]): void {
+    let queued = false;
     for (const attachment of attachments) {
       // Track every attachment that passes through the controller
       this._trackedAttachments.set(attachment.id, attachment);
@@ -235,9 +236,12 @@ export class UploadController implements ReactiveController {
       };
 
       this._queue.push(item);
+      queued = true;
     }
 
-    this._drain();
+    // With every slot busy nothing starts and the state stays 'uploading', so
+    // the longer queue still needs its own notification.
+    if (!this._drain() && queued) this._notifier.notify();
   }
 
   /**
@@ -291,7 +295,7 @@ export class UploadController implements ReactiveController {
     this._results.delete(attachmentId);
     this._erroredIds.delete(attachmentId);
     this._queue.push(item);
-    this._drain();
+    if (!this._drain()) this._notifier.notify();
   }
 
   /**
@@ -376,13 +380,18 @@ export class UploadController implements ReactiveController {
 
   // === Private methods ===
 
-  /** Start uploading queued items up to concurrency limit */
-  private _drain(): void {
+  /**
+   * Start uploading queued items up to concurrency limit.
+   * Returns whether it notified: an upload started or the state changed.
+   */
+  private _drain(): boolean {
+    let started = false;
     while (this._queue.length > 0 && this._active.size < this._options.concurrency) {
       const item = this._queue.shift()!;
       this._startUpload(item);
+      started = true;
     }
-    this._updateState();
+    return this._updateState() || started;
   }
 
   /** Execute a single upload */
@@ -459,10 +468,12 @@ export class UploadController implements ReactiveController {
         const timer = setTimeout(() => {
           this._retryTimers.delete(id);
           this._queue.unshift(item); // Re-queue to front
-          this._drain();
+          if (!this._drain()) this._notifier.notify();
         }, this._options.retryDelay);
 
         this._retryTimers.set(id, timer);
+        // The pending timer keeps the state 'uploading', but activeCount dropped.
+        this._notifier.notify();
         return;
       }
 
@@ -509,25 +520,29 @@ export class UploadController implements ReactiveController {
     }
   }
 
-  /** Derive controller state from current queue/active state */
-  private _updateState(): void {
+  /**
+   * Derive controller state from current queue/active state.
+   * Returns whether the state changed (and so notified).
+   */
+  private _updateState(): boolean {
     if (this._active.size > 0 || this._queue.length > 0 || this._retryTimers.size > 0) {
-      this._setState('uploading');
+      return this._setState('uploading');
     } else if (this._erroredIds.size > 0) {
-      this._setState('error');
+      return this._setState('error');
     } else if (this._results.size > 0) {
-      this._setState('complete');
+      return this._setState('complete');
     } else {
-      this._setState('idle');
+      return this._setState('idle');
     }
   }
 
-  private _setState(state: UploadState): void {
-    if (this._state !== state) {
-      this._state = state;
-      this._options.onStateChange?.(state);
-      this._notifier.notify();
-    }
+  /** Set the state, notifying if it changed. Returns whether it changed. */
+  private _setState(state: UploadState): boolean {
+    if (this._state === state) return false;
+    this._state = state;
+    this._options.onStateChange?.(state);
+    this._notifier.notify();
+    return true;
   }
 
   /** Find an attachment by ID across queue, active, and tracked history */
