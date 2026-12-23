@@ -1,5 +1,5 @@
 import { expect } from '@open-wc/testing';
-import type { ReactiveControllerHost } from 'lit';
+import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import { AgentController } from './agent.controller.js';
 import type {
   AgentProvider,
@@ -1150,5 +1150,176 @@ describe('AgentController', () => {
     expect(ctrl.messages).to.have.lengthOf(2);
     expect(ctrl.messages[0].content).to.equal('first');
     expect(ctrl.messages[1].content).to.equal('second');
+  });
+});
+
+interface RecordingHost extends ReactiveControllerHost {
+  updates: number;
+  removed: ReactiveController[];
+}
+
+function createRecordingHost(): RecordingHost {
+  return {
+    updates: 0,
+    removed: [],
+    addController() {},
+    removeController(controller: ReactiveController) {
+      this.removed.push(controller);
+    },
+    requestUpdate() {
+      this.updates++;
+    },
+    updateComplete: Promise.resolve(true),
+  };
+}
+
+async function waitFor(condition: () => boolean, timeoutMs = 1000): Promise<void> {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) throw new Error('waitFor timed out');
+    await wait(5);
+  }
+}
+
+describe('AgentController host-free', () => {
+  it('sends and streams without a host', async () => {
+    const agent = new AgentController(new MockProvider());
+
+    await agent.send('Hi');
+    await waitFor(() => agent.state === 'complete');
+
+    expect(agent.state).to.equal('complete');
+    expect(agent.messages.map(m => m.role)).to.deep.equal(['user', 'assistant']);
+    expect(agent.messages[1].content).to.equal('Hello World');
+  });
+
+  it('subscribe sees every chunk and the final state', async () => {
+    const agent = new AgentController(new MockProvider());
+    const texts: string[] = [];
+    const states: string[] = [];
+    agent.subscribe(() => {
+      texts.push(agent.currentResponseText);
+      states.push(agent.state);
+    });
+
+    await agent.send('Hi');
+    await waitFor(() => agent.state === 'complete');
+
+    expect(texts).to.include('Hello');
+    expect(texts).to.include('Hello World');
+    expect(states[states.length - 1]).to.equal('complete');
+  });
+
+  it('with a host, notifies host and listeners', async () => {
+    const host = createRecordingHost();
+    const agent = new AgentController(host, new MockProvider());
+    let calls = 0;
+    agent.subscribe(() => calls++);
+
+    await agent.send('Hi');
+    await waitFor(() => agent.state === 'complete');
+
+    expect(calls).to.be.greaterThan(0);
+    expect(host.updates).to.equal(calls);
+  });
+
+  it('throwing listener does not break a send', async () => {
+    const agent = new AgentController(new MockProvider());
+    let second = 0;
+    agent.subscribe(() => {
+      throw new Error('listener failed');
+    });
+    agent.subscribe(() => second++);
+    const previous = window.onerror;
+    window.onerror = () => true;
+    try {
+      await agent.send('Hi');
+      await waitFor(() => agent.state === 'complete');
+      await wait(0);
+    } finally {
+      window.onerror = previous;
+    }
+
+    expect(second).to.be.greaterThan(0);
+    expect(agent.state).to.equal('complete');
+    expect(agent.messages).to.have.lengthOf(2);
+  });
+
+  it('messages identity is stable while streaming', async () => {
+    const agent = new AgentController(new MockProvider());
+    const seenWhileStreaming = new Set<readonly AgentMessage[]>();
+    agent.subscribe(() => {
+      if (agent.state === 'streaming') seenWhileStreaming.add(agent.messages);
+    });
+
+    await agent.send('Hi');
+    await waitFor(() => agent.state === 'complete');
+
+    expect(seenWhileStreaming.size).to.equal(1);
+    const [streamingMessages] = [...seenWhileStreaming];
+    expect(streamingMessages.map(m => m.role)).to.deep.equal(['user']);
+    expect(agent.messages).to.not.equal(streamingMessages);
+  });
+
+  it('dispose mid-flight', async () => {
+    const host = createRecordingHost();
+    const provider = new MockProvider();
+    provider.responseDelay = 50;
+    provider.responseChunks = ['a', 'b', 'c', 'd'];
+    const agent = new AgentController(host, provider);
+    let calls = 0;
+    agent.subscribe(() => calls++);
+    const sending = agent.send('Hi').catch(() => {});
+    await waitFor(() => agent.state === 'streaming');
+
+    agent.dispose();
+    const callsAtDispose = calls;
+    await sending;
+    await wait(250);
+
+    expect(provider.sendCalls[0].options.signal?.aborted).to.equal(true);
+    expect(agent.state).to.equal('idle');
+    expect(calls).to.equal(callsAtDispose);
+    expect(host.removed).to.deep.equal([agent]);
+  });
+
+  it('dispose is idempotent', () => {
+    const host = createRecordingHost();
+    const agent = new AgentController(host, new MockProvider());
+
+    agent.dispose();
+    agent.dispose();
+
+    expect(host.removed).to.deep.equal([agent]);
+  });
+});
+
+describe('AgentController host-free review fixes', () => {
+  it('subscribe works when passed detached', async () => {
+    const agent = new AgentController(new MockProvider());
+    const { subscribe } = agent;
+    let calls = 0;
+
+    const unsubscribe = subscribe(() => calls++);
+    await agent.send('Hi');
+    await waitFor(() => agent.state === 'complete');
+    unsubscribe();
+
+    expect(calls).to.be.greaterThan(0);
+  });
+
+  it('keeps streaming chunk notifications after dispose and resubscribe', async () => {
+    const provider = new MockProvider();
+    provider.responseChunks = ['a', 'b', 'c'];
+    const agent = new AgentController(provider);
+    agent.dispose();
+    const texts: string[] = [];
+    agent.subscribe(() => texts.push(agent.currentResponseText));
+
+    await agent.send('Hi');
+    await waitFor(() => agent.state === 'complete');
+
+    expect(texts).to.include('a');
+    expect(texts).to.include('ab');
   });
 });

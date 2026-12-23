@@ -1,4 +1,5 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
+import { ChangeNotifier, isControllerHost } from '../utility/change-notifier.js';
 
 export type StreamingState = 'idle' | 'connecting' | 'streaming' | 'paused' | 'complete' | 'error';
 
@@ -77,9 +78,22 @@ export function sanitizeTimeoutMs(value: number | undefined, defaultValue: numbe
  * Handles connect, pause, resume, abort, and chunk buffering.
  *
  * Used in: loquix-message-content, host applications
+ *
+ * The Lit host is optional. Without one, listen with `subscribe()` and clean
+ * up with `dispose()`:
+ *
+ * ```ts
+ * const stream = new StreamingController({ onChunk: chunk => console.log(chunk) });
+ * const unsubscribe = stream.subscribe(() => render(stream.text));
+ * await stream.connect(response.body);
+ * stream.dispose();
+ * ```
+ *
+ * Inside a `LitElement`, pass the element first: `new StreamingController(this, options)`.
  */
 export class StreamingController implements ReactiveController {
-  private host: ReactiveControllerHost;
+  private _host: ReactiveControllerHost | undefined;
+  private _notifier: ChangeNotifier;
   private _reader: ReadableStreamDefaultReader<string> | null = null;
   private _chunks: string[] = [];
   private _state: StreamingState = 'idle';
@@ -90,10 +104,38 @@ export class StreamingController implements ReactiveController {
   private _idleTimer: ReturnType<typeof setTimeout> | null = null;
   private _idleTimeoutMs = 0;
 
-  constructor(host: ReactiveControllerHost, options: StreamingControllerOptions = {}) {
-    this.host = host;
-    this._options = options;
-    host.addController(this);
+  constructor(options?: StreamingControllerOptions);
+  constructor(host: ReactiveControllerHost, options?: StreamingControllerOptions);
+  constructor(
+    hostOrOptions?: ReactiveControllerHost | StreamingControllerOptions,
+    maybeOptions?: StreamingControllerOptions,
+  ) {
+    const host = isControllerHost(hostOrOptions) ? hostOrOptions : undefined;
+    this._host = host;
+    this._options = (host ? maybeOptions : (hostOrOptions as StreamingControllerOptions)) ?? {};
+    this._notifier = new ChangeNotifier(host);
+    host?.addController(this);
+  }
+
+  /**
+   * Listen for changes. The listener is called with no arguments after every
+   * chunk and state change, not on subscribe. Returns an unsubscribe function. Bound to the
+   * instance, so it can be passed on directly (e.g. to `useSyncExternalStore`).
+   */
+  readonly subscribe = (listener: () => void): (() => void) => this._notifier.subscribe(listener);
+
+  /**
+   * Abort the stream, drop every listener and detach from the host, if any.
+   * Safe to call more than once. Without a host the controller stays usable:
+   * subscribe again and it works as before, which React StrictMode's
+   * mount, cleanup, mount cycle relies on. With a host, treat it as final: the
+   * controller is detached and no longer follows the host's lifecycle.
+   */
+  dispose(): void {
+    this.abort();
+    this._notifier.clear();
+    this._host?.removeController(this);
+    this._host = undefined;
   }
 
   hostConnected(): void {
@@ -232,13 +274,13 @@ export class StreamingController implements ReactiveController {
   private _processChunk(chunk: string): void {
     this._chunks.push(chunk);
     this._options.onChunk?.(chunk, this.text);
-    this.host.requestUpdate();
+    this._notifier.notify();
   }
 
   private _setState(state: StreamingState): void {
     this._state = state;
     this._options.onStateChange?.(state);
-    this.host.requestUpdate();
+    this._notifier.notify();
   }
 
   /**
