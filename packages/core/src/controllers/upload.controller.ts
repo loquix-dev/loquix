@@ -149,7 +149,10 @@ export class UploadController implements ReactiveController {
 
   /**
    * Abort every upload, drop every listener and detach from the host, if any.
-   * Safe to call more than once.
+   * Safe to call more than once. Without a host the controller stays usable:
+   * subscribe again and it works as before, which React StrictMode's
+   * mount, cleanup, mount cycle relies on. With a host, treat it as final: the
+   * controller is detached and no longer follows the host's lifecycle.
    */
   dispose(): void {
     this.abortAll();

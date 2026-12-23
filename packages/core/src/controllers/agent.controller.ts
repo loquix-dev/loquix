@@ -211,8 +211,11 @@ export class AgentController implements ReactiveController {
 
   /**
    * Abort any in-flight send, drop every listener and detach from the host, if
-   * any. Safe to call more than once. The controller stays usable: subscribe
-   * again and it streams as before (React StrictMode relies on this).
+   * any.
+   * Safe to call more than once. Without a host the controller stays usable:
+   * subscribe again and it streams as before, which React StrictMode's
+   * mount, cleanup, mount cycle relies on. With a host, treat it as final: the
+   * controller is detached and no longer follows the host's lifecycle.
    */
   dispose(): void {
     this.abort();
