@@ -90,7 +90,10 @@ function generateMessageId(): string {
  * const unsubscribe = agent.subscribe(() => {
  *   render(agent.messages, agent.currentResponseText);
  * });
+ * // Resolves once the response starts streaming, not when it finishes.
  * await agent.send('Hello');
+ *
+ * // Later, when the UI goes away: aborts any response still streaming.
  * agent.dispose();
  * ```
  *
