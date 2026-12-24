@@ -303,10 +303,13 @@ export class UploadController implements ReactiveController {
    * Also clears any pending retry timer for this attachment.
    */
   cancel(attachmentId: string): void {
+    let removed = false;
+
     // Remove from queue
     const queueIdx = this._queue.findIndex(item => item.attachment.id === attachmentId);
     if (queueIdx !== -1) {
       this._queue.splice(queueIdx, 1);
+      removed = true;
     }
 
     // Clear pending retry timer for this attachment
@@ -314,6 +317,7 @@ export class UploadController implements ReactiveController {
     if (retryTimer !== undefined) {
       clearTimeout(retryTimer);
       this._retryTimers.delete(attachmentId);
+      removed = true;
     }
 
     // Abort if active
@@ -321,12 +325,13 @@ export class UploadController implements ReactiveController {
     if (activeItem) {
       activeItem.abortController.abort();
       this._active.delete(attachmentId);
+      removed = true;
     }
 
-    this._updateState();
-    // Drain queue in case cancellation freed a concurrency slot
-    this._drain();
-    this._notifier.notify();
+    if (!removed) return;
+    // Drain queue in case cancellation freed a concurrency slot. Notify only
+    // if neither a started upload nor a state change already did.
+    if (!this._drain()) this._notifier.notify();
   }
 
   /**
@@ -472,8 +477,10 @@ export class UploadController implements ReactiveController {
         }, this._options.retryDelay);
 
         this._retryTimers.set(id, timer);
-        // The pending timer keeps the state 'uploading', but activeCount dropped.
-        this._notifier.notify();
+        // Give the freed slot to the next queued upload while this one waits.
+        // The pending timer keeps the state 'uploading', so if nothing starts,
+        // the drop in activeCount still needs its own notification.
+        if (!this._drain()) this._notifier.notify();
         return;
       }
 

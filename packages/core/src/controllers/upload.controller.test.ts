@@ -966,4 +966,126 @@ describe('UploadController notifies every getter change', () => {
     expect(snapshots).to.deep.equal([current(ctrl)]);
     ctrl.dispose();
   });
+  /**
+   * Reports no progress, so every notification comes from a getter change.
+   * With `failFirst`, the first upload fails fast; the others succeed after
+   * `slowDelay` ms.
+   */
+  class QuietProvider extends MockProvider {
+    failFirst = false;
+    slowDelay = 300;
+    async upload(file: File, options: UploadOptions): Promise<UploadResult> {
+      this.uploadCalls.push({ file, options });
+      if (this.failFirst && this.uploadCalls.length === 1) {
+        await new Promise(r => setTimeout(r, 10));
+        throw new Error('fail');
+      }
+      await new Promise(r => setTimeout(r, this.slowDelay));
+      if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      return { url: 'https://cdn.example.com/test.png', assetId: 'asset-123' };
+    }
+  }
+
+  it('starts the next queued upload while a failed one waits to retry', async () => {
+    const provider = new QuietProvider();
+    provider.failFirst = true;
+    const ctrl = new UploadController(provider, { concurrency: 1, maxRetries: 1, retryDelay: 60 });
+    ctrl.add([createAttachment(), createAttachment()]);
+    expect(ctrl.activeCount).to.equal(1);
+    expect(ctrl.queuedCount).to.equal(1);
+
+    const snapshots = track(ctrl);
+    await wait(30);
+
+    // The freed slot went to the queued upload, with one notification.
+    expect(ctrl.activeCount).to.equal(1);
+    expect(ctrl.queuedCount).to.equal(0);
+    expect(provider.uploadCalls.length).to.equal(2);
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+
+    // When the retry timer fires the slot is still busy: the retry waits in the queue.
+    await wait(80);
+    expect(ctrl.activeCount).to.equal(1);
+    expect(ctrl.queuedCount).to.equal(1);
+    expect(provider.uploadCalls.length).to.equal(2);
+
+    // Once the slot frees up the retry runs, and the controller never exceeds concurrency.
+    await wait(600);
+    expect(provider.uploadCalls.length).to.equal(3);
+    expect(ctrl.state).to.equal('complete');
+    expect(ctrl.results.size).to.equal(2);
+    expect(Math.max(...snapshots.map(s => s.activeCount))).to.equal(1);
+    ctrl.dispose();
+  });
+
+  it('cancel() of the only active upload notifies once', async () => {
+    const provider = new MockProvider();
+    provider.uploadDelay = 200;
+    const ctrl = new UploadController(provider);
+    const att = createAttachment();
+    ctrl.add([att]);
+
+    const snapshots = track(ctrl);
+    ctrl.cancel(att.id);
+
+    expect(ctrl.state).to.equal('idle');
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+    ctrl.dispose();
+  });
+
+  it('cancel() that frees a slot for a queued upload notifies once', () => {
+    const provider = new QuietProvider();
+    const ctrl = new UploadController(provider, { concurrency: 1 });
+    const first = createAttachment();
+    ctrl.add([first, createAttachment()]);
+
+    const snapshots = track(ctrl);
+    ctrl.cancel(first.id);
+
+    expect(ctrl.activeCount).to.equal(1);
+    expect(ctrl.queuedCount).to.equal(0);
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+    ctrl.dispose();
+  });
+
+  it('cancel() of a queued upload notifies once', () => {
+    const provider = new MockProvider();
+    provider.uploadDelay = 200;
+    const ctrl = new UploadController(provider, { concurrency: 1 });
+    const queued = createAttachment();
+    ctrl.add([createAttachment(), queued]);
+
+    const snapshots = track(ctrl);
+    ctrl.cancel(queued.id);
+
+    expect(ctrl.queuedCount).to.equal(0);
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+    ctrl.dispose();
+  });
+
+  it('cancel() of an upload waiting to retry notifies once', async () => {
+    const provider = new MockProvider();
+    provider.uploadError = new Error('fail');
+    const ctrl = new UploadController(provider, { maxRetries: 1, retryDelay: 500 });
+    const att = createAttachment();
+    ctrl.add([att]);
+    await wait(50);
+    expect(ctrl.state).to.equal('uploading');
+
+    const snapshots = track(ctrl);
+    ctrl.cancel(att.id);
+
+    expect(ctrl.state).to.equal('idle');
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+    ctrl.dispose();
+  });
+
+  it('cancel() of an unknown id does not notify', () => {
+    const ctrl = new UploadController(new MockProvider());
+    const snapshots = track(ctrl);
+
+    ctrl.cancel('nope');
+
+    expect(snapshots).to.deep.equal([]);
+  });
 });
