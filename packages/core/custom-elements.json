@@ -11270,6 +11270,10 @@
               "name": "generating"
             },
             {
+              "description": "Error message shown in the `error` state.",
+              "name": "error"
+            },
+            {
               "description": "Footer metadata/actions row.",
               "name": "footer"
             },
@@ -11331,6 +11335,15 @@
               "description": "Answer lifecycle state.",
               "attribute": "state",
               "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "error",
+              "type": {
+                "text": "string | undefined"
+              },
+              "description": "Error message rendered after the content while `state` is `error`.",
+              "attribute": "error"
             },
             {
               "kind": "field",
@@ -11471,6 +11484,11 @@
             },
             {
               "kind": "method",
+              "name": "_renderError",
+              "privacy": "private"
+            },
+            {
+              "kind": "method",
               "name": "_renderActions",
               "privacy": "private"
             }
@@ -11503,6 +11521,14 @@
               "default": "'complete'",
               "description": "Answer lifecycle state.",
               "fieldName": "state"
+            },
+            {
+              "name": "error",
+              "type": {
+                "text": "string | undefined"
+              },
+              "description": "Error message rendered after the content while `state` is `error`.",
+              "fieldName": "error"
             },
             {
               "name": "heading",
@@ -11813,6 +11839,35 @@
               "description": "AI answer lifecycle state.",
               "attribute": "answer-state",
               "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "answerError",
+              "type": {
+                "text": "string | undefined"
+              },
+              "description": "Error message for the built-in answer while `answerState` is `error`.",
+              "attribute": "answer-error"
+            },
+            {
+              "kind": "field",
+              "name": "showCopy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "true",
+              "description": "Show the built-in answer's Copy action.",
+              "attribute": "show-copy"
+            },
+            {
+              "kind": "field",
+              "name": "showRegenerate",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "true",
+              "description": "Show the built-in answer's Regenerate (Try again) action.",
+              "attribute": "show-regenerate"
             },
             {
               "kind": "field",
@@ -12300,6 +12355,32 @@
               "default": "'complete'",
               "description": "AI answer lifecycle state.",
               "fieldName": "answerState"
+            },
+            {
+              "name": "answer-error",
+              "type": {
+                "text": "string | undefined"
+              },
+              "description": "Error message for the built-in answer while `answerState` is `error`.",
+              "fieldName": "answerError"
+            },
+            {
+              "name": "show-copy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "true",
+              "description": "Show the built-in answer's Copy action.",
+              "fieldName": "showCopy"
+            },
+            {
+              "name": "show-regenerate",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "true",
+              "description": "Show the built-in answer's Regenerate (Try again) action.",
+              "fieldName": "showRegenerate"
             },
             {
               "name": "model",
@@ -13173,6 +13254,35 @@
             },
             {
               "kind": "field",
+              "name": "answerError",
+              "type": {
+                "text": "string | undefined"
+              },
+              "description": "Error message for the built-in answer while `answerState` is `error`.",
+              "attribute": "answer-error"
+            },
+            {
+              "kind": "field",
+              "name": "showCopy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "true",
+              "description": "Show the built-in answer's Copy action.",
+              "attribute": "show-copy"
+            },
+            {
+              "kind": "field",
+              "name": "showRegenerate",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "true",
+              "description": "Show the built-in answer's Regenerate (Try again) action.",
+              "attribute": "show-regenerate"
+            },
+            {
+              "kind": "field",
               "name": "model",
               "type": {
                 "text": "string | undefined"
@@ -13595,6 +13705,32 @@
               "default": "'complete'",
               "description": "AI answer lifecycle state.",
               "fieldName": "answerState"
+            },
+            {
+              "name": "answer-error",
+              "type": {
+                "text": "string | undefined"
+              },
+              "description": "Error message for the built-in answer while `answerState` is `error`.",
+              "fieldName": "answerError"
+            },
+            {
+              "name": "show-copy",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "true",
+              "description": "Show the built-in answer's Copy action.",
+              "fieldName": "showCopy"
+            },
+            {
+              "name": "show-regenerate",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "true",
+              "description": "Show the built-in answer's Regenerate (Try again) action.",
+              "fieldName": "showRegenerate"
             },
             {
               "name": "model",
