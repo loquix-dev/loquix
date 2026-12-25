@@ -218,6 +218,7 @@ export interface LoquixTranslations {
   'searchAnswer.generatedBy': string;
   'searchAnswer.copyLabel': string;
   'searchAnswer.regenerateLabel': string;
+  'searchAnswer.retryLabel': string;
   'searchAnswer.sourcesLabel': string;
   'searchSources.ariaLabel': string;
   'searchSources.searchingSources': string;

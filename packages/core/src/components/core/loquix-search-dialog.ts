@@ -126,6 +126,18 @@ export class LoquixSearchDialog extends LitElement {
   @property({ type: String, attribute: 'answer-state', reflect: true })
   answerState: SearchAnswerState = 'complete';
 
+  /** Error message for the built-in answer while `answerState` is `error`. */
+  @property({ type: String, attribute: 'answer-error' })
+  answerError?: string;
+
+  /** Show the built-in answer's Copy action. */
+  @property({ type: Boolean, attribute: 'show-copy' })
+  showCopy = true;
+
+  /** Show the built-in answer's Regenerate (Try again) action. */
+  @property({ type: Boolean, attribute: 'show-regenerate' })
+  showRegenerate = true;
+
   /** Model label shown in the answer footer. */
   @property({ type: String })
   model?: string;
@@ -337,6 +349,7 @@ export class LoquixSearchDialog extends LitElement {
     if (this.hideAnswer) return nothing;
     const hasBuiltInAnswer =
       this.answerState === 'generating' ||
+      this.answerState === 'error' ||
       this.answerContent ||
       this.answerSources.length > 0 ||
       this.model;
@@ -351,6 +364,9 @@ export class LoquixSearchDialog extends LitElement {
             model=${this.model ?? nothing}
             generated-in=${this.generatedIn ?? nothing}
             .sources=${this.answerSources}
+            error=${this.answerError ?? nothing}
+            .showCopy=${this.showCopy}
+            .showRegenerate=${this.showRegenerate}
           ></loquix-search-answer>
         </slot>
       </div>

@@ -11,7 +11,8 @@ const meta: Meta = {
     content: { control: 'text' },
     model: { control: 'text' },
     generatedIn: { control: 'text' },
-    state: { control: 'select', options: ['complete', 'generating'] },
+    state: { control: 'select', options: ['complete', 'generating', 'error'] },
+    error: { control: 'text' },
     showCopy: { control: 'boolean' },
     showRegenerate: { control: 'boolean' },
   },
@@ -150,6 +151,19 @@ export const Generating: Story = {
   render: () => html`
     <div style="width:620px">
       <loquix-search-answer state="generating" model="GPT-4 Turbo"></loquix-search-answer>
+    </div>
+  `,
+};
+
+export const ErrorState: Story = {
+  render: () => html`
+    <div style="width:620px">
+      <loquix-search-answer
+        state="error"
+        content="Refunds are generally available within 30 days."
+        error="The answer stopped: connection lost."
+        model="GPT-4 Turbo"
+      ></loquix-search-answer>
     </div>
   `,
 };

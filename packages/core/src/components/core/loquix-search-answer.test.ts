@@ -121,4 +121,46 @@ describe('loquix-search-answer', () => {
     await el.updateComplete;
     expect(getShadowParts(el, 'action').length).to.equal(0);
   });
+
+  describe('error state', () => {
+    it('renders partial content, the error and a Try again action', async () => {
+      const el = await fixture<LoquixSearchAnswer>(
+        html`<loquix-search-answer
+          state="error"
+          error="Network down"
+          content="Partial"
+        ></loquix-search-answer>`,
+      );
+
+      expect(getShadowPart(el, 'body')!.textContent).to.contain('Partial');
+      const error = getShadowPart(el, 'error')!;
+      expect(error).to.exist;
+      expect(error.getAttribute('role')).to.equal('alert');
+      expect(error.textContent?.trim()).to.equal('Network down');
+
+      const actions = getShadowParts(el, 'action');
+      expect(actions).to.have.length(1);
+      expect(actions[0].textContent?.trim()).to.equal('Try again');
+      const fired = waitForEvent(el, 'loquix-regenerate');
+      (actions[0] as HTMLButtonElement).click();
+      await fired;
+    });
+
+    it('without an error message renders no error element but keeps Try again', async () => {
+      const el = await fixture<LoquixSearchAnswer>(
+        html`<loquix-search-answer state="error"></loquix-search-answer>`,
+      );
+      expect(getShadowPart(el, 'error')).to.equal(null);
+      const actions = getShadowParts(el, 'action');
+      expect(actions).to.have.length(1);
+      expect(actions[0].textContent?.trim()).to.equal('Try again');
+    });
+
+    it('ignores error outside the error state', async () => {
+      const el = await fixture<LoquixSearchAnswer>(
+        html`<loquix-search-answer error="stale" content="Done"></loquix-search-answer>`,
+      );
+      expect(getShadowPart(el, 'error')).to.equal(null);
+    });
+  });
 });

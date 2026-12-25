@@ -70,6 +70,10 @@ const styles = css`
     line-height: 1.55;
   }
 
+  .error {
+    color: var(--loquix-search-answer-error-color, var(--loquix-error-color, #dc2626));
+  }
+
   .generating {
     display: inline-flex;
     align-items: center;
