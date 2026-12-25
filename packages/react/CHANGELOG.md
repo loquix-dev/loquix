@@ -1,5 +1,12 @@
 # @loquix/react
 
+## 0.7.1
+
+### Patch Changes
+
+- Updated dependencies [e20f994]
+  - @loquix/core@0.7.1
+
 ## 0.7.0
 
 ### Patch Changes
