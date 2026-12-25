@@ -145,3 +145,213 @@ describe('createHttpSearchProvider: search', () => {
     expect(provider.ask).to.equal(undefined);
   });
 });
+
+// === Ask ===
+
+function bodyOf(text: string): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(text));
+      controller.close();
+    },
+  });
+}
+
+async function readAll(stream: ReadableStream<string>): Promise<string> {
+  let out = '';
+  const reader = stream.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return out;
+    out += value;
+  }
+}
+
+const cited = [{ title: 'A', url: 'https://a.test' }];
+const askOptions = () => ({ signal: new AbortController().signal, results: [] as SearchResult[] });
+
+describe('createHttpSearchProvider: ask', () => {
+  it('SSE default: a sources frame and text frames', async () => {
+    const { fetch } = fakeFetch(() =>
+      bodyOf(`event: sources\ndata: ${JSON.stringify(cited)}\n\ndata: Hello\n\ndata:  World\n\n`),
+    );
+    const provider = createHttpSearchProvider({ fetch, search: { url: '/s' }, ask: { url: '/a' } });
+    const response = await provider.ask!('lit', askOptions());
+    expect(await readAll(response.stream)).to.equal('Hello World');
+    expect(await response.sources).to.deep.equal(cited);
+  });
+
+  it('a sources frame after the text', async () => {
+    const { fetch } = fakeFetch(() =>
+      bodyOf(`data: Hi\n\nevent: sources\ndata: ${JSON.stringify(cited)}\n\n`),
+    );
+    const provider = createHttpSearchProvider({ fetch, search: { url: '/s' }, ask: { url: '/a' } });
+    const response = await provider.ask!('lit', askOptions());
+    expect(await readAll(response.stream)).to.equal('Hi');
+    expect(await response.sources).to.deep.equal(cited);
+  });
+
+  it('no sources frame resolves [] when the stream ends', async () => {
+    const { fetch } = fakeFetch(() => bodyOf('data: Hi\n\n'));
+    const provider = createHttpSearchProvider({ fetch, search: { url: '/s' }, ask: { url: '/a' } });
+    const response = await provider.ask!('lit', askOptions());
+    expect(await readAll(response.stream)).to.equal('Hi');
+    expect(await response.sources).to.deep.equal([]);
+  });
+
+  it('no sources frame resolves [] when the stream errors', async () => {
+    const fetch = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new TextEncoder().encode('data: Hi\n\n'));
+            c.error(new Error('connection lost'));
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      )) as typeof globalThis.fetch;
+    const provider = createHttpSearchProvider({ fetch, search: { url: '/s' }, ask: { url: '/a' } });
+    const response = await provider.ask!('lit', askOptions());
+    let failed = false;
+    try {
+      await readAll(response.stream);
+    } catch {
+      failed = true;
+    }
+    expect(failed).to.equal(true);
+    expect(await response.sources).to.deep.equal([]);
+  });
+
+  it('a malformed sources frame is skipped', async () => {
+    const { fetch } = fakeFetch(() => bodyOf('event: sources\ndata: not json\n\ndata: Hi\n\n'));
+    const provider = createHttpSearchProvider({ fetch, search: { url: '/s' }, ask: { url: '/a' } });
+    const response = await provider.ask!('lit', askOptions());
+    expect(await readAll(response.stream)).to.equal('Hi');
+    expect(await response.sources).to.deep.equal([]);
+  });
+
+  it('NDJSON default: a sources line and text lines', async () => {
+    const { fetch } = fakeFetch(() =>
+      bodyOf(`${JSON.stringify({ sources: cited })}\n${JSON.stringify({ text: 'Hi' })}\n`),
+    );
+    const provider = createHttpSearchProvider({
+      fetch,
+      search: { url: '/s' },
+      ask: { url: '/a', transport: 'ndjson' },
+    });
+    const response = await provider.ask!('lit', askOptions());
+    expect(await readAll(response.stream)).to.equal('Hi');
+    expect(await response.sources).to.deep.equal(cited);
+  });
+
+  it('a custom parse returning sources and strings (sse)', async () => {
+    const { fetch } = fakeFetch(() =>
+      bodyOf(
+        `data: ${JSON.stringify({ type: 'refs', refs: cited })}\n\ndata: ${JSON.stringify({ type: 'text', t: 'Yo' })}\n\n`,
+      ),
+    );
+    const provider = createHttpSearchProvider({
+      fetch,
+      search: { url: '/s' },
+      ask: {
+        url: '/a',
+        parse: payload => {
+          const msg = JSON.parse(payload);
+          return msg.type === 'refs' ? { sources: msg.refs } : msg.t;
+        },
+      },
+    });
+    const response = await provider.ask!('lit', askOptions());
+    expect(await readAll(response.stream)).to.equal('Yo');
+    expect(await response.sources).to.deep.equal(cited);
+  });
+
+  it('a custom parse with ndjson', async () => {
+    const { fetch } = fakeFetch(() =>
+      bodyOf(`${JSON.stringify({ refs: cited })}\n${JSON.stringify({ t: 'Yo' })}\n`),
+    );
+    const provider = createHttpSearchProvider({
+      fetch,
+      search: { url: '/s' },
+      ask: {
+        url: '/a',
+        transport: 'ndjson',
+        parse: line => {
+          const msg = JSON.parse(line);
+          return msg.refs ? { sources: msg.refs } : msg.t;
+        },
+      },
+    });
+    const response = await provider.ask!('lit', askOptions());
+    expect(await readAll(response.stream)).to.equal('Yo');
+    expect(await response.sources).to.deep.equal(cited);
+  });
+
+  it('default request: POST JSON { query } with the sse accept header', async () => {
+    const { fetch, calls } = fakeFetch(() => bodyOf('data: Hi\n\n'));
+    const provider = createHttpSearchProvider({ fetch, search: { url: '/s' }, ask: { url: '/a' } });
+    const options = askOptions();
+    await provider.ask!('lit', options);
+    expect(calls[0].url).to.equal('/a');
+    expect(calls[0].init.method).to.equal('POST');
+    expect(JSON.parse(calls[0].init.body as string)).to.deep.equal({ query: 'lit' });
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers['content-type']).to.equal('application/json');
+    expect(headers.accept).to.contain('text/event-stream');
+    expect(calls[0].init.signal).to.equal(options.signal);
+  });
+
+  it('body receives the query and results', async () => {
+    const { fetch, calls } = fakeFetch(() => bodyOf('data: Hi\n\n'));
+    const provider = createHttpSearchProvider({
+      fetch,
+      search: { url: '/s' },
+      ask: { url: '/a', body: (query, shown) => ({ q: query, ids: shown.map(r => r.id) }) },
+    });
+    await provider.ask!('lit', { signal: new AbortController().signal, results });
+    expect(JSON.parse(calls[0].init.body as string)).to.deep.equal({
+      q: 'lit',
+      ids: ['install', 'theming'],
+    });
+  });
+
+  it('non-2xx rejects with http, no body with no_body', async () => {
+    const failing = createHttpSearchProvider({
+      fetch: fakeFetch(null, { status: 500, json: { error: 'x' } }).fetch,
+      search: { url: '/s' },
+      ask: { url: '/a' },
+    });
+    const error = await rejection(failing.ask!('lit', askOptions()));
+    expect((error as HttpAgentError).code).to.equal('http');
+
+    const empty = createHttpSearchProvider({
+      fetch: (async () => new Response(null, { status: 204 })) as typeof globalThis.fetch,
+      search: { url: '/s' },
+      ask: { url: '/a' },
+    });
+    const noBody = await rejection(empty.ask!('lit', askOptions()));
+    expect((noBody as HttpAgentError).code).to.equal('no_body');
+  });
+
+  it('an HTML body under the default parse is a transport mismatch', async () => {
+    const fetch = (async () =>
+      new Response(bodyOf('<html>login</html>'), {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      })) as typeof globalThis.fetch;
+    const provider = createHttpSearchProvider({ fetch, search: { url: '/s' }, ask: { url: '/a' } });
+    const response = await provider.ask!('lit', askOptions());
+    const error = await rejection(readAll(response.stream));
+    expect((error as HttpAgentError).code).to.equal('transport_mismatch');
+  });
+
+  it('rejects an unknown ask transport at construction', () => {
+    expect(() =>
+      createHttpSearchProvider({
+        search: { url: '/s' },
+        ask: { url: '/a', transport: 'text' as unknown as 'sse' },
+      }),
+    ).to.throw(/transport/i);
+  });
+});
