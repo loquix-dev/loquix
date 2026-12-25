@@ -389,3 +389,293 @@ describe('SearchController: query and results', () => {
     expect(fresh.state).to.equal('idle');
   });
 });
+
+// === Ask AI ===
+
+const someSources: Source[] = [
+  { title: 'Install', url: 'https://docs.test/install' },
+  { title: 'Theming', url: 'https://docs.test/theming' },
+];
+
+describe('SearchController: ask', () => {
+  let provider: MockSearchProvider;
+
+  beforeEach(() => {
+    provider = new MockSearchProvider();
+  });
+
+  it('ask streams the answer', async () => {
+    provider.answerSources = someSources;
+    const completed: Array<[string, Source[]]> = [];
+    const started: string[] = [];
+    const controller = new SearchController(provider, {
+      debounce: 20,
+      onAnswerStart: q => started.push(q),
+      onAnswerComplete: (answer, sources) => completed.push([answer, sources]),
+    });
+    const states: string[] = [];
+    controller.subscribe(() => {
+      if (states[states.length - 1] !== controller.answerState) states.push(controller.answerState);
+    });
+
+    await controller.ask('lit');
+    expect(controller.answerState).to.equal('generating');
+    expect(started).to.deep.equal(['lit']);
+    await wait(80);
+
+    expect(controller.answer).to.equal('Hello World');
+    expect(controller.answerState).to.equal('complete');
+    expect(controller.answerSources).to.deep.equal(someSources);
+    expect(controller.answerDuration).to.be.a('number');
+    expect(controller.answerDuration).to.be.at.least(0);
+    expect(states).to.deep.equal(['generating', 'complete']);
+    expect(completed).to.deep.equal([['Hello World', someSources]]);
+  });
+
+  it('ask resolves when the stream starts', async () => {
+    provider.answerDelayMs = 30;
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    expect(controller.answer).to.equal('');
+    expect(controller.answerState).to.equal('generating');
+  });
+
+  it('streams chunks with one notification each', async () => {
+    const controller = new SearchController(provider, { debounce: 20 });
+    const answers: string[] = [];
+    controller.subscribe(() => answers.push(controller.answer));
+    await controller.ask('lit');
+    await wait(80);
+    expect(answers).to.deep.equal(['', 'Hello', 'Hello ', 'Hello World', 'Hello World']);
+  });
+
+  it('answerSources from a promise', async () => {
+    const sources = deferred<Source[]>();
+    provider.answerSources = sources.promise;
+    provider.answerDelayMs = 20;
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    await wait(25);
+    const counter = countNotifications(controller);
+    sources.resolve(someSources);
+    await wait(0);
+    expect(controller.answerSources).to.deep.equal(someSources);
+    expect(counter.count).to.equal(1);
+  });
+
+  it('a rejected sources promise leaves no sources', async () => {
+    provider.answerSources = Promise.reject(new Error('no sources'));
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    await wait(80);
+    expect(controller.answerState).to.equal('complete');
+    expect(controller.answerSources).to.deep.equal([]);
+  });
+
+  it('ask passes results for the same query only', async () => {
+    provider.autoResolve = true;
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.search('lit');
+    await controller.ask('lit');
+    expect(provider.askCalls[0].options.results).to.deep.equal(resultsFor('lit'));
+
+    await controller.ask('vue');
+    expect(provider.askCalls[1].options.results).to.deep.equal([]);
+  });
+
+  it('ask flushes the pending search without resetting the answer', async () => {
+    const controller = new SearchController(provider, { debounce: 20 });
+    controller.setQuery('lit');
+    const asked = controller.ask();
+    expect(provider.searchCalls).to.have.length(1);
+    expect(provider.searchCalls[0].query).to.equal('lit');
+    await asked;
+    expect(provider.askCalls[0].query).to.equal('lit');
+    expect(provider.askCalls[0].options.results).to.deep.equal([]);
+
+    await wait(25);
+    const before = controller.answer;
+    lastCall(provider).deferred.resolve(resultsFor('lit'));
+    await wait(0);
+    expect(controller.results).to.deep.equal(resultsFor('lit'));
+    expect(controller.answer.startsWith(before)).to.equal(true);
+    expect(controller.answerState).to.not.equal('idle');
+
+    await wait(40);
+    expect(provider.searchCalls).to.have.length(1); // the debounce did not fire again
+    expect(controller.answer).to.equal('Hello World');
+  });
+
+  it('ask for a new query also searches it', async () => {
+    provider.autoResolve = true;
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.search('lit');
+    await controller.ask('vue');
+    expect(controller.query).to.equal('vue');
+    expect(lastCall(provider).query).to.equal('vue');
+  });
+
+  it('changing the query aborts and clears the answer', async () => {
+    provider.answerDelayMs = 15;
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    await wait(20);
+    expect(controller.answer).to.not.equal('');
+    const signal = provider.askCalls[0].options.signal;
+
+    const counter = countNotifications(controller);
+    controller.setQuery('vue');
+    expect(counter.count).to.equal(1); // query and answer reset together
+    expect(controller.answer).to.equal('');
+    expect(controller.answerState).to.equal('idle');
+    expect(signal.aborted).to.equal(true);
+
+    await wait(60);
+    expect(controller.answer).to.equal('');
+  });
+
+  it('setQuery to the same trimmed query keeps the answer', async () => {
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    await wait(80);
+    controller.setQuery(' lit ');
+    expect(controller.answer).to.equal('Hello World');
+    expect(controller.answerState).to.equal('complete');
+  });
+
+  it('an empty query clears the answer', async () => {
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    await wait(80);
+    controller.setQuery('');
+    expect(controller.answer).to.equal('');
+    expect(controller.answerState).to.equal('idle');
+  });
+
+  it('a new ask aborts the previous one', async () => {
+    provider.answerDelayMs = 15;
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    await wait(20);
+    const firstSignal = provider.askCalls[0].options.signal;
+
+    const second = controller.ask('lit');
+    expect(firstSignal.aborted).to.equal(true);
+    expect(controller.answer).to.equal('');
+    await second;
+    await wait(80);
+    expect(controller.answer).to.equal('Hello World');
+  });
+
+  it('ask without provider.ask throws synchronously', () => {
+    const bare: SearchProvider = { name: 'bare', search: async () => [] };
+    const controller = new SearchController(bare, { debounce: 20 });
+    expect(() => controller.ask('x')).to.throw();
+  });
+
+  it('ask with an empty query throws synchronously', () => {
+    const controller = new SearchController(provider, { debounce: 20 });
+    expect(() => controller.ask('  ')).to.throw();
+  });
+
+  it('ask error', async () => {
+    const errors: Array<[Error, string]> = [];
+    provider.askImpl = async () => {
+      throw new Error('LLM down');
+    };
+    const controller = new SearchController(provider, {
+      debounce: 20,
+      onError: (error, phase) => errors.push([error, phase]),
+    });
+    await controller.ask('lit');
+    expect(controller.answerState).to.equal('error');
+    expect(controller.answerError?.message).to.equal('LLM down');
+    expect(errors).to.have.length(1);
+    expect(errors[0][1]).to.equal('ask');
+  });
+
+  it('a stream that errors mid-way keeps the partial answer', async () => {
+    provider.askImpl = async () => ({
+      stream: new ReadableStream<string>({
+        async start(c) {
+          c.enqueue('Partial');
+          await wait(10);
+          c.error(new Error('connection lost'));
+        },
+      }),
+    });
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    await wait(40);
+    expect(controller.answer).to.equal('Partial');
+    expect(controller.answerState).to.equal('error');
+    expect(controller.answerError?.message).to.equal('connection lost');
+  });
+
+  it('askTimeout ends in error', async () => {
+    provider.askImpl = () => new Promise<AskResponse>(() => {});
+    const controller = new SearchController(provider, { debounce: 20, askTimeout: 30 });
+    void controller.ask('lit');
+    await wait(60);
+    expect(controller.answerState).to.equal('error');
+    expect(controller.answerError?.message).to.match(/timed out/i);
+    expect(provider.askCalls[0].options.signal.aborted).to.equal(true);
+  });
+
+  it('streamIdleTimeout ends in error', async () => {
+    provider.askImpl = async () => ({ stream: new ReadableStream<string>({ start() {} }) });
+    const controller = new SearchController(provider, { debounce: 20, streamIdleTimeout: 30 });
+    await controller.ask('lit');
+    await wait(80);
+    expect(controller.answerState).to.equal('error');
+  });
+
+  it('dispose during an ask', async () => {
+    provider.answerDelayMs = 15;
+    const chunks: string[] = [];
+    const controller = new SearchController(provider, {
+      debounce: 20,
+      onAnswerChunk: chunk => chunks.push(chunk),
+    });
+    await controller.ask('lit');
+    controller.dispose();
+    const counter = countNotifications(controller);
+    await wait(80);
+    expect(chunks).to.deep.equal([]);
+    expect(counter.count).to.equal(0);
+  });
+
+  it('search error does not touch the answer, and vice versa', async () => {
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    await wait(80);
+    const failed = controller.search('lit');
+    lastCall(provider).deferred.reject(new Error('search down'));
+    await failed;
+    expect(controller.state).to.equal('error');
+    expect(controller.answer).to.equal('Hello World');
+    expect(controller.answerState).to.equal('complete');
+
+    provider.autoResolve = true;
+    await controller.search('lit');
+    provider.askImpl = async () => {
+      throw new Error('LLM down');
+    };
+    await controller.ask('lit');
+    expect(controller.answerState).to.equal('error');
+    expect(controller.state).to.equal('complete');
+    expect(controller.results).to.deep.equal(resultsFor('lit'));
+  });
+
+  it('abort() stops the answer and keeps what streamed', async () => {
+    provider.answerDelayMs = 15;
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    await wait(20);
+    controller.abort();
+    const partial = controller.answer;
+    expect(controller.answerState).to.equal('complete');
+    await wait(60);
+    expect(controller.answer).to.equal(partial);
+  });
+});

@@ -2,7 +2,7 @@ import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import type { SearchProvider } from '../providers/search-provider.js';
 import type { SearchResult, Source } from '../types/index.js';
 import { ChangeNotifier, isControllerHost } from '../utility/change-notifier.js';
-import { sanitizeTimeoutMs } from './streaming.controller.js';
+import { StreamingController, sanitizeTimeoutMs } from './streaming.controller.js';
 
 /** Lifecycle of the results for the current query. */
 export type SearchState = 'idle' | 'searching' | 'complete' | 'error';
@@ -82,6 +82,15 @@ interface SearchRun {
   done: boolean;
 }
 
+/** One ask call. */
+interface AskRun {
+  query: string;
+  abort: AbortController;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  startedAt: number;
+  done: boolean;
+}
+
 function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
@@ -113,12 +122,18 @@ export class SearchController implements ReactiveController {
   private readonly _options: SearchControllerOptions;
   private readonly _debounce: number;
   private readonly _searchTimeout: number;
+  private readonly _askTimeout: number;
+  private readonly _streamIdleTimeout: number;
+  private readonly _streaming: StreamingController;
 
   private _s: Snapshot = initialSnapshot();
   /** The query `results` belong to, or `null` before any search completed. */
   private _resultsQuery: string | null = null;
   private _search: SearchRun | null = null;
   private _debounceTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  private _ask: AskRun | null = null;
+  /** The query the current answer belongs to, or `null` with no answer. */
+  private _answerQuery: string | null = null;
 
   constructor(provider: SearchProvider, options?: SearchControllerOptions);
   constructor(
@@ -144,6 +159,35 @@ export class SearchController implements ReactiveController {
     this._debounce =
       typeof debounce === 'number' && Number.isFinite(debounce) ? Math.max(0, debounce) : 200;
     this._searchTimeout = sanitizeTimeoutMs(options.searchTimeout, 10_000);
+    this._askTimeout = sanitizeTimeoutMs(options.askTimeout, 60_000);
+    this._streamIdleTimeout = sanitizeTimeoutMs(options.streamIdleTimeout, 60_000);
+    // Built host-free and not subscribed to: every answer change reaches
+    // listeners through this controller's own `_update()`, exactly once.
+    this._streaming = new StreamingController({
+      onChunk: (chunk, accumulated) => {
+        const run = this._ask;
+        if (!run || run.done) return;
+        this._update({ answer: accumulated });
+        this._options.onAnswerChunk?.(chunk, accumulated);
+      },
+      onComplete: fullText => {
+        const run = this._ask;
+        if (!run || run.done) return;
+        this._finishAsk(run);
+        this._update({
+          answer: fullText,
+          answerState: 'complete',
+          answerDuration: Math.max(0, performance.now() - run.startedAt),
+        });
+        this._options.onAnswerComplete?.(fullText, this._s.answerSources);
+      },
+      onError: error => {
+        const run = this._ask;
+        if (!run || run.done) return;
+        this._finishAsk(run);
+        this._failAsk(error);
+      },
+    });
     host?.addController(this);
   }
 
@@ -232,7 +276,7 @@ export class SearchController implements ReactiveController {
       this._clearSearch();
       return;
     }
-    this._update({ query: trimmed });
+    this._update({ query: trimmed, ...this._dropStaleAnswer(trimmed) });
     if (this._debounce === 0) {
       void this._runSearch(trimmed);
       return;
@@ -258,33 +302,180 @@ export class SearchController implements ReactiveController {
     return this._runSearch(trimmed);
   }
 
-  /** Answer the current query with AI. Implemented in the ask step. */
-  ask(_query?: string): Promise<void> {
-    throw new Error('not implemented');
+  /**
+   * Answer `query`, or the current query, with AI. Aborts the previous
+   * answer. Resolves once the answer starts streaming, not when it ends; a
+   * failure sets `answerState` to `'error'` rather than rejecting.
+   *
+   * Does not wait for results: the provider gets the results already shown
+   * for this query, often none. If this query's search has not run yet (a
+   * pending debounce, or a new query), it starts now, beside the answer.
+   *
+   * @throws Error, synchronously, if the provider has no `ask()` or the
+   * query is empty.
+   */
+  ask(query?: string): Promise<void> {
+    const provider = this._provider;
+    if (typeof provider.ask !== 'function') {
+      throw new Error(`SearchProvider "${provider.name}" does not implement ask()`);
+    }
+    const trimmed = (query ?? this._s.query).trim();
+    if (!trimmed) {
+      throw new Error('ask() needs a non-empty query');
+    }
+
+    this._abortAsk();
+    const run: AskRun = {
+      query: trimmed,
+      abort: new AbortController(),
+      timer: undefined,
+      startedAt: performance.now(),
+      done: false,
+    };
+    this._ask = run;
+    this._answerQuery = trimmed;
+    const results = this._resultsQuery === trimmed ? this._s.results : [];
+
+    const answerPatch: Partial<Snapshot> = {
+      query: trimmed,
+      answer: '',
+      answerSources: [],
+      answerState: 'generating',
+      answerError: null,
+      answerDuration: null,
+    };
+
+    // Results for this query: start the search now unless it already ran or
+    // runs. Either way, one notification for the whole call.
+    const searching = this._search !== null && this._search.query === trimmed;
+    if (this._debounceTimer !== undefined || (!searching && this._resultsQuery !== trimmed)) {
+      this._cancelDebounce();
+      void this._runSearch(trimmed, answerPatch);
+    } else {
+      this._update(answerPatch);
+    }
+
+    if (this._askTimeout > 0) {
+      run.timer = setTimeout(() => {
+        if (this._ask !== run || run.done) return;
+        this._finishAsk(run);
+        run.abort.abort(new DOMException('Ask timed out', 'TimeoutError'));
+        this._failAsk(new Error(`Ask timed out after ${this._askTimeout} ms`));
+      }, this._askTimeout);
+    }
+
+    return this._startAnswer(provider, run, results);
   }
 
   /**
-   * Cancel the pending debounce and abort the in-flight search. `state`
-   * returns to `'complete'` if earlier results are still shown, else `'idle'`.
+   * Cancel the pending debounce, abort the in-flight search and stop the
+   * answer. `state` returns to `'complete'` if earlier results are still
+   * shown, else `'idle'`; a stopped answer keeps what streamed and is
+   * `'complete'`, or `'idle'` if nothing streamed.
    */
   abort(): void {
     this._cancelDebounce();
+    const patch: Partial<Snapshot> = {};
     if (this._abortSearch()) {
-      this._update({ state: this._resultsQuery === null ? 'idle' : 'complete' });
+      patch.state = this._resultsQuery === null ? 'idle' : 'complete';
     }
+    if (this._abortAsk()) {
+      patch.answerState = this._s.answer ? 'complete' : 'idle';
+    }
+    this._update(patch);
   }
 
   /** Abort everything and return to the initial state. */
   reset(): void {
     this._cancelDebounce();
     this._abortSearch();
+    this._abortAsk();
     this._resultsQuery = null;
+    this._answerQuery = null;
     this._update(initialSnapshot());
   }
 
   // === Internals ===
 
-  private async _runSearch(query: string): Promise<void> {
+  private async _startAnswer(
+    provider: SearchProvider,
+    run: AskRun,
+    results: SearchResult[],
+  ): Promise<void> {
+    let response;
+    try {
+      response = await provider.ask!(run.query, { signal: run.abort.signal, results });
+    } catch (error) {
+      if (this._ask !== run || run.done) return;
+      this._finishAsk(run);
+      this._failAsk(toError(error));
+      return;
+    }
+    if (this._ask !== run || run.done) return;
+    clearTimeout(run.timer);
+    run.timer = undefined;
+    this._options.onAnswerStart?.(run.query);
+
+    const { sources } = response;
+    if (Array.isArray(sources)) {
+      this._update({ answerSources: [...sources] });
+    } else if (sources && typeof sources.then === 'function') {
+      sources.then(
+        list => {
+          // Late is fine while this is still the answer shown.
+          if (this._ask !== run || !Array.isArray(list)) return;
+          this._update({ answerSources: [...list] });
+        },
+        () => {
+          // A failed sources channel leaves the answer without sources.
+        },
+      );
+    }
+
+    void this._streaming.connect(response.stream, { idleTimeout: this._streamIdleTimeout });
+  }
+
+  private _failAsk(error: Error): void {
+    this._update({ answerState: 'error', answerError: error });
+    this._options.onError?.(error, 'ask');
+  }
+
+  /** Settle `run`: no more timers; it stays `_ask` so its answer remains current. */
+  private _finishAsk(run: AskRun): void {
+    run.done = true;
+    clearTimeout(run.timer);
+  }
+
+  /** Abort the answer in progress, if any. Returns whether there was one. */
+  private _abortAsk(): boolean {
+    const run = this._ask;
+    if (!run || run.done) return false;
+    this._finishAsk(run);
+    run.abort.abort();
+    this._streaming.abort();
+    return true;
+  }
+
+  /**
+   * For a query change: abort and clear an answer that belongs to another
+   * query. Returns the patch to merge into the caller's single update.
+   */
+  private _dropStaleAnswer(query: string): Partial<Snapshot> {
+    if (this._answerQuery === null || this._answerQuery === query) return {};
+    this._abortAsk();
+    this._ask = null;
+    this._answerQuery = null;
+    return {
+      answer: '',
+      answerSources: [],
+      answerState: 'idle',
+      answerError: null,
+      answerDuration: null,
+    };
+  }
+
+  /** Search `query`; `extra` joins the first update, so the caller's change notifies once. */
+  private async _runSearch(query: string, extra: Partial<Snapshot> = {}): Promise<void> {
     this._abortSearch();
     const run: SearchRun = { query, abort: new AbortController(), timer: undefined, done: false };
     this._search = run;
@@ -298,7 +489,13 @@ export class SearchController implements ReactiveController {
       }, this._searchTimeout);
     }
 
-    this._update({ query, state: 'searching', error: null });
+    this._update({
+      query,
+      state: 'searching',
+      error: null,
+      ...this._dropStaleAnswer(query),
+      ...extra,
+    });
 
     let results: SearchResult[];
     try {
@@ -352,7 +549,13 @@ export class SearchController implements ReactiveController {
   private _clearSearch(): void {
     this._abortSearch();
     this._resultsQuery = null;
-    this._update({ query: '', results: [], state: 'idle', error: null });
+    this._update({
+      query: '',
+      results: [],
+      state: 'idle',
+      error: null,
+      ...this._dropStaleAnswer(''),
+    });
   }
 
   /** Apply `patch`, notifying once if any value changed. */
