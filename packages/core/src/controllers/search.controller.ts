@@ -1,5 +1,5 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
-import type { SearchProvider } from '../providers/search-provider.js';
+import type { AskResponse, SearchProvider } from '../providers/search-provider.js';
 import type { SearchResult, Source } from '../types/index.js';
 import { ChangeNotifier, isControllerHost } from '../utility/change-notifier.js';
 import { StreamingController, sanitizeTimeoutMs } from './streaming.controller.js';
@@ -89,6 +89,23 @@ interface AskRun {
   timer: ReturnType<typeof setTimeout> | undefined;
   startedAt: number;
   done: boolean;
+  /** Aborted, reset or disposed: nothing from this run may land any more. */
+  cancelled: boolean;
+}
+
+/** Release a response nobody will read: cancel its stream, swallow its sources. */
+function discardResponse(response: AskResponse | undefined): void {
+  if (!response || typeof response !== 'object') return;
+  const { stream, sources } = response;
+  if (stream && typeof stream.cancel === 'function') {
+    stream.cancel().catch(() => {});
+  }
+  if (sources && typeof (sources as Promise<Source[]>).then === 'function') {
+    (sources as Promise<Source[]>).then(
+      () => {},
+      () => {},
+    );
+  }
 }
 
 function toError(value: unknown): Error {
@@ -185,6 +202,8 @@ export class SearchController implements ReactiveController {
         const run = this._ask;
         if (!run || run.done) return;
         this._finishAsk(run);
+        // Idle timeout or a broken stream: tell a signal-aware provider to stop.
+        run.abort.abort();
         this._failAsk(error);
       },
     });
@@ -205,6 +224,7 @@ export class SearchController implements ReactiveController {
    */
   dispose(): void {
     this.abort();
+    this._dropAskRun();
     this._notifier.clear();
     this._host?.removeController(this);
     this._host = undefined;
@@ -276,11 +296,12 @@ export class SearchController implements ReactiveController {
       this._clearSearch();
       return;
     }
-    this._update({ query: trimmed, ...this._dropStaleAnswer(trimmed) });
     if (this._debounce === 0) {
+      // One notification: the query joins the search's first update.
       void this._runSearch(trimmed);
       return;
     }
+    this._update({ query: trimmed, ...this._dropStaleAnswer(trimmed) });
     this._debounceTimer = setTimeout(() => {
       this._debounceTimer = undefined;
       void this._runSearch(trimmed);
@@ -331,6 +352,7 @@ export class SearchController implements ReactiveController {
       timer: undefined,
       startedAt: performance.now(),
       done: false,
+      cancelled: false,
     };
     this._ask = run;
     this._answerQuery = trimmed;
@@ -390,6 +412,7 @@ export class SearchController implements ReactiveController {
     this._cancelDebounce();
     this._abortSearch();
     this._abortAsk();
+    this._dropAskRun();
     this._resultsQuery = null;
     this._answerQuery = null;
     this._update(initialSnapshot());
@@ -402,7 +425,7 @@ export class SearchController implements ReactiveController {
     run: AskRun,
     results: SearchResult[],
   ): Promise<void> {
-    let response;
+    let response: AskResponse;
     try {
       response = await provider.ask!(run.query, { signal: run.abort.signal, results });
     } catch (error) {
@@ -411,10 +434,32 @@ export class SearchController implements ReactiveController {
       this._failAsk(toError(error));
       return;
     }
-    if (this._ask !== run || run.done) return;
+    if (this._ask !== run || run.done) {
+      // Superseded, aborted or timed out while the provider was answering.
+      discardResponse(response);
+      return;
+    }
     clearTimeout(run.timer);
     run.timer = undefined;
-    this._options.onAnswerStart?.(run.query);
+
+    try {
+      if (!response || typeof response.stream?.getReader !== 'function') {
+        throw new Error(`SearchProvider "${provider.name}" ask() returned no stream`);
+      }
+      this._options.onAnswerStart?.(run.query);
+    } catch (error) {
+      discardResponse(response);
+      if (this._ask !== run || run.done) return;
+      this._finishAsk(run);
+      run.abort.abort();
+      this._failAsk(toError(error));
+      return;
+    }
+    if (this._ask !== run || run.done) {
+      // onAnswerStart aborted or replaced this answer.
+      discardResponse(response);
+      return;
+    }
 
     const { sources } = response;
     if (Array.isArray(sources)) {
@@ -422,8 +467,9 @@ export class SearchController implements ReactiveController {
     } else if (sources && typeof sources.then === 'function') {
       sources.then(
         list => {
-          // Late is fine while this is still the answer shown.
-          if (this._ask !== run || !Array.isArray(list)) return;
+          // Late is fine while this is still the answer shown, but not after
+          // an abort, reset or dispose.
+          if (this._ask !== run || run.cancelled || !Array.isArray(list)) return;
           this._update({ answerSources: [...list] });
         },
         () => {
@@ -433,6 +479,12 @@ export class SearchController implements ReactiveController {
     }
 
     void this._streaming.connect(response.stream, { idleTimeout: this._streamIdleTimeout });
+  }
+
+  /** Forget the current ask run, so nothing it still holds can land. */
+  private _dropAskRun(): void {
+    if (this._ask) this._ask.cancelled = true;
+    this._ask = null;
   }
 
   private _failAsk(error: Error): void {
@@ -450,6 +502,7 @@ export class SearchController implements ReactiveController {
   private _abortAsk(): boolean {
     const run = this._ask;
     if (!run || run.done) return false;
+    run.cancelled = true;
     this._finishAsk(run);
     run.abort.abort();
     this._streaming.abort();
@@ -463,7 +516,7 @@ export class SearchController implements ReactiveController {
   private _dropStaleAnswer(query: string): Partial<Snapshot> {
     if (this._answerQuery === null || this._answerQuery === query) return {};
     this._abortAsk();
-    this._ask = null;
+    this._dropAskRun();
     this._answerQuery = null;
     return {
       answer: '',

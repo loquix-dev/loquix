@@ -111,15 +111,26 @@ const mockProvider: SearchProvider = {
   },
 };
 
+let current: SearchController | undefined;
+
 function wire(element: Element | undefined) {
+  // Lit calls the ref with undefined when the element goes away.
+  current?.dispose();
+  current = undefined;
   if (!element) return;
   const dialog = element as LoquixSearchDialog;
   const search = new SearchController(mockProvider, { debounce: 150 });
+  current = search;
 
   const render = () => {
     dialog.results = search.results;
     dialog.state = search.state === 'searching' ? 'searching' : 'idle';
-    dialog.emptyText = search.error?.message;
+    // The results region shows only with results or an empty-state text.
+    dialog.emptyText =
+      search.error?.message ??
+      (search.state === 'complete' && search.results.length === 0
+        ? 'No results found.'
+        : undefined);
     dialog.answerContent = search.answer;
     dialog.answerState = search.answerState === 'idle' ? 'complete' : search.answerState;
     dialog.answerError = search.answerError?.message;

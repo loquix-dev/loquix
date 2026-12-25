@@ -679,3 +679,107 @@ describe('SearchController: ask', () => {
     expect(controller.answer).to.equal(partial);
   });
 });
+
+// === Final review fixes ===
+
+describe('SearchController: review fixes', () => {
+  let provider: MockSearchProvider;
+
+  beforeEach(() => {
+    provider = new MockSearchProvider();
+  });
+
+  it('late sources after reset() do not land', async () => {
+    const sources = deferred<Source[]>();
+    provider.answerSources = sources.promise;
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    controller.reset();
+    const counter = countNotifications(controller);
+    sources.resolve(someSources);
+    await wait(0);
+    expect(controller.answerSources).to.deep.equal([]);
+    expect(counter.count).to.equal(0);
+  });
+
+  it('late sources after dispose() do not reach the host', async () => {
+    const sources = deferred<Source[]>();
+    provider.answerSources = sources.promise;
+    const host = createMockHost();
+    const controller = new SearchController(host, provider, { debounce: 20 });
+    await controller.ask('lit');
+    await wait(80); // the stream completes; sources still pending
+    controller.dispose();
+    const updates = host.updates;
+    sources.resolve(someSources);
+    await wait(0);
+    expect(host.updates).to.equal(updates);
+    expect(controller.answerSources).to.deep.equal([]);
+  });
+
+  it('cancels a stale ask response and handles its sources', async () => {
+    let cancelled = false;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: PromiseRejectionEvent) => {
+      unhandled.push(e.reason);
+      e.preventDefault();
+    };
+    window.addEventListener('unhandledrejection', onUnhandled);
+    provider.askImpl = async () => {
+      await wait(20); // ignores the signal
+      return {
+        stream: new ReadableStream<string>({
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        sources: Promise.reject(new Error('sources failed')),
+      };
+    };
+    const controller = new SearchController(provider, { debounce: 20 });
+    void controller.ask('lit');
+    controller.abort();
+    await wait(60);
+    window.removeEventListener('unhandledrejection', onUnhandled);
+    expect(cancelled).to.equal(true);
+    expect(unhandled).to.deep.equal([]);
+  });
+
+  it('streamIdleTimeout aborts the ask signal', async () => {
+    provider.askImpl = async () => ({ stream: new ReadableStream<string>({ start() {} }) });
+    const controller = new SearchController(provider, { debounce: 20, streamIdleTimeout: 30 });
+    await controller.ask('lit');
+    await wait(80);
+    expect(controller.answerState).to.equal('error');
+    expect(provider.askCalls[0].options.signal.aborted).to.equal(true);
+  });
+
+  it('a malformed ask response sets error instead of rejecting', async () => {
+    provider.askImpl = async () => undefined as unknown as AskResponse;
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.ask('lit');
+    expect(controller.answerState).to.equal('error');
+    expect(controller.answerError).to.be.instanceOf(Error);
+  });
+
+  it('a throwing onAnswerStart sets error instead of rejecting', async () => {
+    const controller = new SearchController(provider, {
+      debounce: 20,
+      onAnswerStart: () => {
+        throw new Error('callback bug');
+      },
+    });
+    await controller.ask('lit');
+    expect(controller.answerState).to.equal('error');
+    expect(controller.answerError?.message).to.equal('callback bug');
+  });
+
+  it('setQuery with debounce 0 notifies once', async () => {
+    const controller = new SearchController(provider, { debounce: 0 });
+    const counter = countNotifications(controller);
+    controller.setQuery('lit');
+    expect(counter.count).to.equal(1);
+    expect(controller.state).to.equal('searching');
+    expect(controller.query).to.equal('lit');
+  });
+});
