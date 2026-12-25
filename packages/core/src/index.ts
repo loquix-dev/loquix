@@ -8,6 +8,10 @@ export type {
   AgentMessageAttachment,
   AgentSendOptions,
   AgentResponse,
+  SearchProvider,
+  SearchOptions,
+  AskOptions,
+  AskResponse,
 } from './providers/index.js';
 
 // === Types ===
