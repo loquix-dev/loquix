@@ -4,7 +4,7 @@ import type { HttpAgentProviderOptions, HttpTransport } from './types.js';
 // The wildcard fallback keeps this a hint to proxies/servers doing content
 // negotiation rather than a hard constraint: a server that would 406 a bare
 // `Accept: text/event-stream` still has a fallback to match against.
-const ACCEPT_BY_TRANSPORT: Record<HttpTransport, string> = {
+export const ACCEPT_BY_TRANSPORT: Record<HttpTransport, string> = {
   sse: 'text/event-stream, */*;q=0.1',
   ndjson: 'application/x-ndjson, */*;q=0.1',
   text: 'text/plain, */*;q=0.1',
@@ -30,8 +30,10 @@ export function defaultBody(messages: AgentMessage[], options: AgentSendOptions)
  * - `'transport_mismatch'`: the body never produced a single frame recognizable
  *   as the configured `transport` — carries the response's real status (often
  *   200), not a fabricated one.
+ * - `'invalid_body'`: a search response was 2xx but its body was not JSON, or
+ *   not a result list the search provider could read.
  */
-export type HttpAgentErrorCode = 'http' | 'no_body' | 'transport_mismatch';
+export type HttpAgentErrorCode = 'http' | 'no_body' | 'transport_mismatch' | 'invalid_body';
 
 export class HttpAgentError extends Error {
   readonly status: number;
@@ -115,20 +117,27 @@ export async function errorFromResponse(response: Response): Promise<HttpAgentEr
   return new HttpAgentError(response.status, `HTTP ${response.status}: ${detail}`, 'http', body);
 }
 
+/**
+ * Resolve the caller's `headers` option, with names lowercased. Header names
+ * are case-insensitive in HTTP; lowercasing lets e.g. `Content-Type` override
+ * a `content-type` default instead of sitting beside it as a second property.
+ */
+export async function resolveHeaders(
+  headers: HttpAgentProviderOptions['headers'],
+): Promise<Record<string, string>> {
+  const extra = typeof headers === 'function' ? await headers() : (headers ?? {});
+  return Object.fromEntries(
+    Object.entries(extra).map(([key, value]) => [key.toLowerCase(), value]),
+  );
+}
+
 export async function performRequest(
   options: HttpAgentProviderOptions,
   messages: AgentMessage[],
   sendOptions: AgentSendOptions,
 ): Promise<Response> {
   const url = typeof options.url === 'function' ? options.url(messages, sendOptions) : options.url;
-  const extra =
-    typeof options.headers === 'function' ? await options.headers() : (options.headers ?? {});
-  // Header names are case-insensitive in HTTP; lowercase the caller's keys before
-  // merging so e.g. `Content-Type` overrides our `content-type` default instead of
-  // sitting beside it as a second, distinct property.
-  const lowerExtra = Object.fromEntries(
-    Object.entries(extra).map(([key, value]) => [key.toLowerCase(), value]),
-  );
+  const lowerExtra = await resolveHeaders(options.headers);
   const payload = options.body
     ? options.body(messages, sendOptions)
     : defaultBody(messages, sendOptions);
