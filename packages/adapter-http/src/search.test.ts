@@ -355,3 +355,30 @@ describe('createHttpSearchProvider: ask', () => {
     ).to.throw(/transport/i);
   });
 });
+
+describe('createHttpSearchProvider: abort', () => {
+  it('reports an abort while reading the body as an abort', async () => {
+    const fetch = (async (_url: RequestInfo | URL, init?: RequestInit) =>
+      ({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: () =>
+          new Promise((_resolve, reject) => {
+            init!.signal!.addEventListener('abort', () =>
+              reject(new DOMException('Aborted', 'AbortError')),
+            );
+          }),
+      }) as unknown as Response) as typeof globalThis.fetch;
+    const provider = createHttpSearchProvider({ fetch, search: { url: '/s' } });
+    const controller = new AbortController();
+
+    const pending = provider.search('lit', { signal: controller.signal });
+    await new Promise(r => setTimeout(r, 0));
+    controller.abort();
+    const error = await rejection(pending);
+
+    expect(error).to.not.be.instanceOf(HttpAgentError);
+    expect((error as Error).name).to.equal('AbortError');
+  });
+});
