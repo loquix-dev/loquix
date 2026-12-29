@@ -51,7 +51,7 @@ function readSseFrame(frame: string): SseFrame {
   return { payload: data.length ? data.join('\n') : null, meta };
 }
 
-function defaultParse(payload: string, transport: HttpTransport): string | null {
+export function defaultParse(payload: string, transport: HttpTransport): string | null {
   if (transport === 'sse') return payload || null;
   if (!payload.trim()) return null;
   try {
@@ -103,6 +103,12 @@ export interface DecodeMeta {
   redirected?: boolean;
   /** The final URL, once redirected — named in the mismatch error instead of blaming `transport`. */
   url?: string;
+  /**
+   * The `parse` passed in is the adapter's own wrapper around the default
+   * framing (the search provider's sources channel), not a caller's hook, so
+   * the transport-mismatch check stays on.
+   */
+  parseIsDefault?: boolean;
 }
 
 /**
@@ -211,7 +217,7 @@ export function decode(
   };
 
   const failIfMismatched = (controller: ReadableStreamDefaultController<string>): boolean => {
-    if (!receivedBytes || enqueuedAny || parse || sawDone) return false;
+    if (!receivedBytes || enqueuedAny || (parse && !meta.parseIsDefault) || sawDone) return false;
     if (!sawUnrecognized || recognizedAny) return false;
     // A redirect (a 301 turning the original POST into a GET, landing on an
     // HTML login page the framework happily serves as 200) produces exactly

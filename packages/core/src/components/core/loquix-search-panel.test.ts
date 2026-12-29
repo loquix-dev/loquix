@@ -321,4 +321,44 @@ describe('loquix-search-panel', () => {
     const answer = el.shadowRoot!.querySelector('.answer') as HTMLElement;
     expect(answer.hidden).to.be.false;
   });
+
+  describe('answer error and actions', () => {
+    const innerAnswer = (el: LoquixSearchPanel) =>
+      el.shadowRoot!.querySelector('loquix-search-answer') as HTMLElement & {
+        state: string;
+        error?: string;
+        shadowRoot: ShadowRoot;
+      };
+
+    it('shows the built-in answer in the error state', async () => {
+      const el = await fixture<LoquixSearchPanel>(
+        html`<loquix-search-panel answer-state="error" answer-error="Boom"></loquix-search-panel>`,
+      );
+      const region = el.shadowRoot!.querySelector('[part="answer"]') as HTMLElement;
+      expect(region.hidden).to.equal(false);
+      const answer = innerAnswer(el);
+      expect(answer.state).to.equal('error');
+      expect(answer.error).to.equal('Boom');
+    });
+
+    it('passes show-regenerate to the built-in answer', async () => {
+      const el = await fixture<LoquixSearchPanel>(
+        html`<loquix-search-panel answer-content="Done"></loquix-search-panel>`,
+      );
+      let answer = innerAnswer(el);
+      await (answer as unknown as LitElement).updateComplete;
+      const labels = () =>
+        [...answer.shadowRoot.querySelectorAll('[part="action"]')].map(b => b.textContent?.trim());
+      expect(labels()).to.include('Regenerate');
+      expect(labels()).to.include('Copy');
+
+      el.showRegenerate = false;
+      el.showCopy = false;
+      await el.updateComplete;
+      answer = innerAnswer(el);
+      await (answer as unknown as LitElement).updateComplete;
+      expect(labels()).to.not.include('Regenerate');
+      expect(labels()).to.not.include('Copy');
+    });
+  });
 });

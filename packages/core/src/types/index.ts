@@ -132,7 +132,7 @@ export type SearchInputSize = 'md' | 'lg';
 export type SearchPanelVariant = 'detached' | 'integrated';
 
 /** AI answer lifecycle state. */
-export type SearchAnswerState = 'complete' | 'generating';
+export type SearchAnswerState = 'complete' | 'generating' | 'error';
 
 /** Search results layout. */
 export type SearchResultsLayout = 'blended' | 'sectioned';

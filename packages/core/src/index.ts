@@ -8,6 +8,10 @@ export type {
   AgentMessageAttachment,
   AgentSendOptions,
   AgentResponse,
+  SearchProvider,
+  SearchOptions,
+  AskOptions,
+  AskResponse,
 } from './providers/index.js';
 
 // === Types ===
@@ -166,6 +170,12 @@ export { UploadController } from './controllers/upload.controller.js';
 export type { UploadState, UploadControllerOptions } from './controllers/upload.controller.js';
 export { AgentController } from './controllers/agent.controller.js';
 export type { AgentState, AgentControllerOptions } from './controllers/agent.controller.js';
+export { SearchController } from './controllers/search.controller.js';
+export type {
+  SearchState,
+  SearchAnswerControllerState,
+  SearchControllerOptions,
+} from './controllers/search.controller.js';
 
 // === Component classes (for inheritance / SSR / manual define) ===
 export { LoquixMessageAvatar } from './components/core/loquix-message-avatar.js';

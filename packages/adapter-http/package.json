@@ -37,7 +37,7 @@
     "clean": "rm -rf dist"
   },
   "peerDependencies": {
-    "@loquix/core": ">=0.6.0"
+    "@loquix/core": ">=0.8.0"
   },
   "devDependencies": {
     "@loquix/core": "workspace:*",

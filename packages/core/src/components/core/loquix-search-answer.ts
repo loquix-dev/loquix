@@ -38,6 +38,7 @@ const regenerateSvg = svg`
  * @csspart title - Header title.
  * @csspart body - Answer content area.
  * @csspart generating - In-progress generation indicator.
+ * @csspart error - Error message shown in the `error` state.
  * @csspart footer - Footer metadata/actions row.
  * @csspart meta - Generated-by metadata.
  * @csspart sources - Cited source chips.
@@ -63,6 +64,10 @@ export class LoquixSearchAnswer extends LitElement {
   /** Answer lifecycle state. */
   @property({ type: String, reflect: true })
   state: SearchAnswerState = 'complete';
+
+  /** Error message rendered after the content while `state` is `error`. */
+  @property({ type: String })
+  error?: string;
 
   /** Heading override. */
   @property({ type: String })
@@ -164,19 +169,29 @@ export class LoquixSearchAnswer extends LitElement {
     `;
   }
 
+  private _renderError() {
+    if (this.state !== 'error' || !this.error) return nothing;
+    return html`<div part="error" class="error" role="alert">${this.error}</div>`;
+  }
+
   private _renderActions() {
     const showBuiltInActions = this.state !== 'generating';
+    const isError = this.state === 'error';
 
     return html`
       <div part="actions" class="actions">
-        ${showBuiltInActions && this.showCopy
+        ${showBuiltInActions && this.showCopy && !isError
           ? html`<button part="action" class="action" type="button" @click=${this._onCopy}>
               ${copySvg}<span>${this._localize.term('searchAnswer.copyLabel')}</span>
             </button>`
           : nothing}
         ${showBuiltInActions && this.showRegenerate
           ? html`<button part="action" class="action" type="button" @click=${this._onRegenerate}>
-              ${regenerateSvg}<span>${this._localize.term('searchAnswer.regenerateLabel')}</span>
+              ${regenerateSvg}<span
+                >${this._localize.term(
+                  isError ? 'searchAnswer.retryLabel' : 'searchAnswer.regenerateLabel',
+                )}</span
+              >
             </button>`
           : nothing}
         <slot name="actions"></slot>
@@ -196,6 +211,7 @@ export class LoquixSearchAnswer extends LitElement {
         <div part="body" class="body">
           <slot @slotchange=${this._onSlotChange}></slot>
           ${this._hasSlotContent ? nothing : this.content} ${this._renderGenerating()}
+          ${this._renderError()}
         </div>
         <div part="footer" class="footer">
           <div class="footer-left">${this._renderMeta()}${this._renderSources()}</div>

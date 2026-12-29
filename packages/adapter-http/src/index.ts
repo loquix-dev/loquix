@@ -3,7 +3,12 @@ import { errorFromResponse, HttpAgentError, performRequest } from './request.js'
 import { decode } from './transports.js';
 import type { HttpAgentProviderOptions } from './types.js';
 
-export type { HttpAgentProviderOptions, HttpTransport } from './types.js';
+export type {
+  HttpAgentProviderOptions,
+  HttpSearchProviderOptions,
+  HttpTransport,
+} from './types.js';
+export { createHttpSearchProvider } from './search.js';
 export type { HttpAgentErrorCode } from './request.js';
 export type { SseFrameMeta } from './transports.js';
 export { HttpAgentError } from './request.js';
