@@ -783,3 +783,98 @@ describe('SearchController: review fixes', () => {
     expect(controller.query).to.equal('lit');
   });
 });
+
+// === Pre-0.9 polish ===
+
+describe('SearchController: superseded work', () => {
+  let provider: MockSearchProvider;
+
+  beforeEach(() => {
+    provider = new MockSearchProvider();
+  });
+
+  it('setQuery to another query aborts the search in flight', async () => {
+    const controller = new SearchController(provider, { debounce: 20 });
+    void controller.search('foo');
+    const foo = provider.searchCalls[0];
+
+    controller.setQuery('bar');
+
+    expect(foo.options.signal.aborted).to.equal(true);
+    expect(controller.state).to.equal('idle');
+    await wait(40);
+    expect(lastCall(provider).query).to.equal('bar');
+  });
+
+  it('a late result for the previous query never lands', async () => {
+    provider.ignoreAbort = true;
+    const seen: string[] = [];
+    const controller = new SearchController(provider, {
+      debounce: 50,
+      onResults: (_, query) => seen.push(query),
+    });
+    void controller.search('foo');
+    controller.setQuery('bar');
+
+    provider.searchCalls[0].deferred.resolve(resultsFor('foo'));
+    await wait(0);
+
+    expect(controller.results).to.deep.equal([]);
+    expect(seen).to.deep.equal([]);
+    controller.dispose();
+  });
+
+  it('setQuery keeps earlier results and a search for the same query', async () => {
+    provider.autoResolve = true;
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.search('foo');
+    provider.autoResolve = false;
+    void controller.search('foo bar');
+    const inFlight = provider.searchCalls[1];
+
+    controller.setQuery('foo bar');
+
+    expect(inFlight.options.signal.aborted).to.equal(false);
+    expect(controller.state).to.equal('searching');
+    controller.dispose();
+  });
+
+  it('a listener that aborts inside search() stops the provider call', async () => {
+    const controller = new SearchController(provider, { debounce: 20 });
+    controller.subscribe(() => {
+      if (controller.state === 'searching') controller.abort();
+    });
+
+    await controller.search('lit');
+
+    expect(provider.searchCalls).to.have.length(0);
+    expect(controller.state).to.equal('idle');
+  });
+
+  it('a listener that aborts inside ask() stops both provider calls', async () => {
+    const controller = new SearchController(provider, { debounce: 20, askTimeout: 30 });
+    controller.subscribe(() => {
+      if (controller.answerState === 'generating') controller.abort();
+    });
+
+    await controller.ask('lit');
+    await wait(60);
+
+    expect(provider.askCalls).to.have.length(0);
+    expect(provider.searchCalls).to.have.length(0);
+    expect(controller.answerState).to.equal('idle');
+  });
+
+  it('ask() hands the provider a copy of the results', async () => {
+    provider.autoResolve = true;
+    const controller = new SearchController(provider, { debounce: 20 });
+    await controller.search('lit');
+
+    await controller.ask('lit');
+
+    const given = provider.askCalls[0].options.results;
+    expect(given).to.deep.equal(controller.results);
+    expect(given).to.not.equal(controller.results);
+    controller.dispose();
+  });
+});

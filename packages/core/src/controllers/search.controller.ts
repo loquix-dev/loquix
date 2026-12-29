@@ -41,7 +41,10 @@ export interface SearchControllerOptions {
   onAnswerStart?(query: string): void;
   /** An answer chunk arrived. */
   onAnswerChunk?(chunk: string, accumulated: string): void;
-  /** The answer finished. */
+  /**
+   * The answer finished. `sources` holds the sources known at that moment;
+   * sources that arrive later update `answerSources` only.
+   */
   onAnswerComplete?(answer: string, sources: Source[]): void;
   /** A search or an ask failed. Aborts are not errors. */
   onError?(error: Error, phase: 'search' | 'ask'): void;
@@ -301,7 +304,12 @@ export class SearchController implements ReactiveController {
       void this._runSearch(trimmed);
       return;
     }
-    this._update({ query: trimmed, ...this._dropStaleAnswer(trimmed) });
+    const patch: Partial<Snapshot> = { query: trimmed, ...this._dropStaleAnswer(trimmed) };
+    // A search for another query is superseded now, not when the next one starts.
+    if (this._search !== null && this._search.query !== trimmed && this._abortSearch()) {
+      patch.state = this._resultsQuery === null ? 'idle' : 'complete';
+    }
+    this._update(patch);
     this._debounceTimer = setTimeout(() => {
       this._debounceTimer = undefined;
       void this._runSearch(trimmed);
@@ -356,7 +364,7 @@ export class SearchController implements ReactiveController {
     };
     this._ask = run;
     this._answerQuery = trimmed;
-    const results = this._resultsQuery === trimmed ? this._s.results : [];
+    const results = this._resultsQuery === trimmed ? [...this._s.results] : [];
 
     const answerPatch: Partial<Snapshot> = {
       query: trimmed,
@@ -376,6 +384,8 @@ export class SearchController implements ReactiveController {
     } else {
       this._update(answerPatch);
     }
+    // A listener may have aborted or replaced this answer during that update.
+    if (this._ask !== run || run.done) return Promise.resolve();
 
     if (this._askTimeout > 0) {
       run.timer = setTimeout(() => {
@@ -549,6 +559,8 @@ export class SearchController implements ReactiveController {
       ...this._dropStaleAnswer(query),
       ...extra,
     });
+    // A listener may have aborted or replaced this search during that update.
+    if (!this._isCurrent(run)) return;
 
     let results: SearchResult[];
     try {
