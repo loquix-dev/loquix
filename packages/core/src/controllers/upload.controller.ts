@@ -339,34 +339,21 @@ export class UploadController implements ReactiveController {
    * Clears retry timers. Does NOT clear results.
    */
   abortAll(): void {
-    // Clear retry timers
-    for (const [, timer] of this._retryTimers) {
-      clearTimeout(timer);
-    }
-    this._retryTimers.clear();
-
-    // Clear queue
-    this._queue = [];
-
-    // Abort all active
-    for (const [, item] of this._active) {
-      item.abortController.abort();
-    }
-    this._active.clear();
-
-    this._updateState();
-    this._notifier.notify();
+    const stopped = this._stopAll();
+    // One notification: the state change's, or the counts' if the state held.
+    if (!this._updateState() && stopped) this._notifier.notify();
   }
 
   /**
    * Abort all uploads, clear results, and reset to idle.
    */
   reset(): void {
-    this.abortAll();
+    const stopped = this._stopAll();
+    const hadResults = this._results.size > 0;
     this._results.clear();
     this._erroredIds.clear();
     this._trackedAttachments.clear();
-    this._setState('idle');
+    if (!this._setState('idle') && (stopped || hadResults)) this._notifier.notify();
   }
 
   /**
@@ -384,6 +371,24 @@ export class UploadController implements ReactiveController {
   }
 
   // === Private methods ===
+
+  /**
+   * Clear retry timers and the queue and abort every active upload, without
+   * notifying. Returns whether anything was running or waiting.
+   */
+  private _stopAll(): boolean {
+    const stopped = this._retryTimers.size > 0 || this._queue.length > 0 || this._active.size > 0;
+    for (const [, timer] of this._retryTimers) {
+      clearTimeout(timer);
+    }
+    this._retryTimers.clear();
+    this._queue = [];
+    for (const [, item] of this._active) {
+      item.abortController.abort();
+    }
+    this._active.clear();
+    return stopped;
+  }
 
   /**
    * Start uploading queued items up to concurrency limit.
@@ -454,7 +459,6 @@ export class UploadController implements ReactiveController {
       this._trackedAttachments.set(id, completed);
       this._options.onAttachmentUpdate?.(completed);
       this._options.onUploadComplete?.(completed, result);
-      this._notifier.notify();
     } catch (error) {
       this._active.delete(id);
       const err = error instanceof Error ? error : new Error(String(error));
@@ -495,11 +499,11 @@ export class UploadController implements ReactiveController {
       this._trackedAttachments.set(id, errored);
       this._options.onAttachmentUpdate?.(errored);
       this._options.onUploadError?.(errored, err);
-      this._notifier.notify();
     }
 
-    // After each upload completes (success or error), try to drain more
-    this._drain();
+    // After each upload settles (success or error), start the next one. One
+    // notification covers the settled upload and whatever that changes.
+    if (!this._drain()) this._notifier.notify();
 
     // Check if everything is done
     if (this._active.size === 0 && this._queue.length === 0 && this._retryTimers.size === 0) {

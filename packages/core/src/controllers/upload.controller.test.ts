@@ -1088,4 +1088,71 @@ describe('UploadController notifies every getter change', () => {
 
     expect(snapshots).to.deep.equal([]);
   });
+
+  it('abortAll() with an active upload notifies once', () => {
+    const provider = new MockProvider();
+    provider.uploadDelay = 200;
+    const ctrl = new UploadController(provider);
+    ctrl.add([createAttachment()]);
+
+    const snapshots = track(ctrl);
+    ctrl.abortAll();
+
+    expect(ctrl.state).to.equal('idle');
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+    ctrl.dispose();
+  });
+
+  it('abortAll() with nothing running does not notify', () => {
+    const ctrl = new UploadController(new MockProvider());
+    const snapshots = track(ctrl);
+
+    ctrl.abortAll();
+
+    expect(snapshots).to.deep.equal([]);
+  });
+
+  it('reset() after a finished upload notifies once', async () => {
+    const provider = new QuietProvider();
+    provider.slowDelay = 10;
+    const ctrl = new UploadController(provider);
+    ctrl.add([createAttachment()]);
+    await wait(50);
+    expect(ctrl.state).to.equal('complete');
+
+    const snapshots = track(ctrl);
+    ctrl.reset();
+
+    expect(ctrl.state).to.equal('idle');
+    expect(ctrl.results.size).to.equal(0);
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+  });
+
+  it('the last upload succeeding notifies once', async () => {
+    const provider = new QuietProvider();
+    provider.slowDelay = 20;
+    const ctrl = new UploadController(provider);
+    ctrl.add([createAttachment()]);
+
+    const snapshots = track(ctrl);
+    await wait(60);
+
+    expect(ctrl.state).to.equal('complete');
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+    ctrl.dispose();
+  });
+
+  it('the last upload failing for good notifies once', async () => {
+    const provider = new QuietProvider();
+    provider.failFirst = true;
+    const ctrl = new UploadController(provider, { maxRetries: 0 });
+    ctrl.add([createAttachment()]);
+
+    const snapshots = track(ctrl);
+    await wait(40);
+
+    expect(ctrl.state).to.equal('error');
+    expect(snapshots).to.deep.equal([current(ctrl)]);
+    ctrl.dispose();
+  });
 });
