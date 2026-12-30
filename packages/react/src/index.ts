@@ -62,3 +62,6 @@ export { SearchAnswer } from './components/SearchAnswer.js';
 export { SearchSources } from './components/SearchSources.js';
 export { SearchResult } from './components/SearchResult.js';
 export { SearchResults } from './components/SearchResults.js';
+
+// Hooks for the host-free controllers
+export * from './hooks/index.js';

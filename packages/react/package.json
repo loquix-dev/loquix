@@ -1,7 +1,7 @@
 {
   "name": "@loquix/react",
   "version": "0.8.0",
-  "description": "React wrappers for @loquix/core Web Components",
+  "description": "React wrappers and hooks for @loquix/core",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -21,6 +21,7 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": "./dist/index.js",
+    "./hooks": "./dist/hooks/index.js",
     "./*": "./dist/components/*.js"
   },
   "files": [
@@ -28,18 +29,25 @@
   ],
   "scripts": {
     "build": "tsc",
+    "test": "tsc -p tsconfig.test.json && vitest run",
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@loquix/core": "workspace:*",
-    "@lit/react": "^1.0.0"
+    "@lit/react": "^1.0.0",
+    "@loquix/core": "workspace:*"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.3.3",
     "@types/react": "^18.3.0 || ^19.0.0",
+    "@types/react-dom": "^19.2.7",
+    "happy-dom": "^21.0.4",
     "react": "^19.0.0",
-    "typescript": "^5.7.0"
+    "react-dom": "^19.2.4",
+    "typescript": "^5.7.0",
+    "vitest": "^4.1.12"
   }
 }
