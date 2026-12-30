@@ -1156,3 +1156,118 @@ describe('UploadController notifies every getter change', () => {
     ctrl.dispose();
   });
 });
+
+/** A provider whose uploads the test settles by hand. */
+class ManualProvider implements UploadProvider {
+  readonly name = 'manual';
+  calls: Array<{
+    options: UploadOptions;
+    resolve: (result: UploadResult) => void;
+    reject: (error: Error) => void;
+  }> = [];
+
+  upload(_file: File, options: UploadOptions): Promise<UploadResult> {
+    return new Promise((resolve, reject) => this.calls.push({ options, resolve, reject }));
+  }
+
+  validate(file: File): string | undefined {
+    return file.name.endsWith('.exe') ? 'Not allowed' : undefined;
+  }
+}
+
+describe('UploadController remove', () => {
+  it('drops a completed attachment and its result', async () => {
+    const provider = new ManualProvider();
+    const ctrl = new UploadController(provider);
+    const att = createAttachment();
+    ctrl.add([att]);
+    provider.calls[0].resolve({ url: 'https://cdn.example.com/a.png' });
+    await wait(0);
+    expect(ctrl.state).to.equal('complete');
+
+    let calls = 0;
+    ctrl.subscribe(() => calls++);
+    ctrl.remove(att.id);
+
+    expect(ctrl.results.has(att.id)).to.equal(false);
+    expect(ctrl.state).to.equal('idle');
+    expect(calls).to.equal(1);
+  });
+
+  it('drops an errored attachment, so the others decide the state', async () => {
+    const provider = new ManualProvider();
+    const ctrl = new UploadController(provider);
+    const bad = createAttachment({ file: new File(['x'], 'bad.exe') });
+    const good = createAttachment();
+    ctrl.add([bad, good]);
+    provider.calls[0].resolve({ url: 'https://cdn.example.com/good.png' });
+    await wait(0);
+    expect(ctrl.state).to.equal('error');
+
+    ctrl.remove(bad.id);
+
+    expect(ctrl.state).to.equal('complete');
+    expect(() => ctrl.retry(bad.id)).to.throw();
+  });
+
+  it('aborts an active upload and gives its slot to the next one', () => {
+    const provider = new ManualProvider();
+    const ctrl = new UploadController(provider, { concurrency: 1 });
+    const first = createAttachment();
+    ctrl.add([first, createAttachment()]);
+    expect(ctrl.queuedCount).to.equal(1);
+
+    ctrl.remove(first.id);
+
+    expect(provider.calls[0].options.signal?.aborted).to.equal(true);
+    expect(provider.calls).to.have.length(2);
+    expect(ctrl.activeCount).to.equal(1);
+    expect(ctrl.queuedCount).to.equal(0);
+  });
+
+  it('ignores an unknown id', () => {
+    const ctrl = new UploadController(new ManualProvider());
+    let calls = 0;
+    ctrl.subscribe(() => calls++);
+
+    ctrl.remove('nope');
+
+    expect(calls).to.equal(0);
+    expect(ctrl.state).to.equal('idle');
+  });
+
+  it('a removed upload settling late leaves a new upload of the same id alone', async () => {
+    const provider = new ManualProvider();
+    const ctrl = new UploadController(provider);
+    const att = createAttachment();
+    ctrl.add([att]);
+    ctrl.remove(att.id);
+    ctrl.add([att]);
+    expect(ctrl.activeCount).to.equal(1);
+
+    provider.calls[0].resolve({ url: 'https://cdn.example.com/old.png' });
+    await wait(0);
+    expect(ctrl.activeCount).to.equal(1);
+    expect(ctrl.state).to.equal('uploading');
+
+    provider.calls[1].resolve({ url: 'https://cdn.example.com/new.png' });
+    await wait(0);
+    expect(ctrl.state).to.equal('complete');
+    expect(ctrl.results.get(att.id)?.url).to.equal('https://cdn.example.com/new.png');
+  });
+
+  it('a cancelled upload failing late leaves a new upload of the same id alone', async () => {
+    const provider = new ManualProvider();
+    const ctrl = new UploadController(provider);
+    const att = createAttachment();
+    ctrl.add([att]);
+    ctrl.cancel(att.id);
+    ctrl.add([att]);
+
+    provider.calls[0].reject(new DOMException('Aborted', 'AbortError') as unknown as Error);
+    await wait(0);
+
+    expect(ctrl.activeCount).to.equal(1);
+    expect(ctrl.state).to.equal('uploading');
+  });
+});
