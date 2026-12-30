@@ -95,6 +95,64 @@ describe('useUploads', () => {
     expect(result.current.attachments).toBe(list);
   });
 
+  it('remove() of a completed attachment drops its result', async () => {
+    const uploads = fakeUploads();
+    const { result } = renderHook(() => useUploads(uploads.provider));
+    act(() => result.current.add([attachment('a')]));
+    await act(async () => uploads.uploads[0].settle.resolve(done('a')));
+    act(() => result.current.remove('a'));
+    expect(result.current.results.size).toBe(0);
+    expect(result.current.state).toBe('idle');
+  });
+
+  it('remove() of an errored attachment lets the others decide the state', async () => {
+    const uploads = fakeUploads();
+    const { result } = renderHook(() => useUploads(uploads.provider));
+    act(() => result.current.add([attachment('bad', 'bad.exe'), attachment('b')]));
+    await act(async () => uploads.uploads[0].settle.resolve(done('b')));
+    expect(result.current.state).toBe('error');
+    act(() => result.current.remove('bad'));
+    expect(result.current.state).toBe('complete');
+  });
+
+  it('adding an id that is still uploading restarts its upload', async () => {
+    const uploads = fakeUploads();
+    const { result } = renderHook(() => useUploads(uploads.provider));
+    act(() => result.current.add([attachment('a')]));
+    act(() => result.current.add([attachment('a')]));
+    expect(uploads.uploads).toHaveLength(2);
+    expect(uploads.uploads[0].signal?.aborted).toBe(true);
+    await act(async () => uploads.uploads[0].settle.resolve(done('old')));
+    expect(result.current.attachments[0].status).toBe('uploading');
+    expect(result.current.state).toBe('uploading');
+  });
+
+  it('abortAll() drops the attachments that had not finished', async () => {
+    const uploads = fakeUploads();
+    const { result } = renderHook(() => useUploads(uploads.provider));
+    act(() => result.current.add([attachment('a'), attachment('b')]));
+    await act(async () => uploads.uploads[0].settle.resolve(done('a')));
+    act(() => result.current.abortAll());
+    expect(uploads.uploads[1].signal?.aborted).toBe(true);
+    expect(result.current.attachments.map(a => [a.id, a.status])).toEqual([['a', 'complete']]);
+    expect(result.current.state).toBe('complete');
+  });
+
+  it('a new provider during an upload drops the attachments that had not finished', () => {
+    const a = fakeUploads('a');
+    const b = fakeUploads('b');
+    const { result, rerender } = renderHook(({ provider }) => useUploads(provider), {
+      initialProps: { provider: a.provider },
+    });
+    act(() => result.current.add([attachment('x')]));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    rerender({ provider: b.provider });
+    warn.mockRestore();
+    expect(a.uploads[0].signal?.aborted).toBe(true);
+    expect(result.current.attachments).toEqual([]);
+    expect(result.current.state).toBe('idle');
+  });
+
   it('reset() empties the list and the results', async () => {
     const uploads = fakeUploads();
     const { result } = renderHook(() => useUploads(uploads.provider));

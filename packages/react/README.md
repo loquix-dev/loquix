@@ -79,13 +79,13 @@ The hooks are also exported from `@loquix/react`. Import them from `@loquix/reac
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `useAgent(provider, options?)`   | `state`, `messages`, `currentResponseText`, `isStreaming`, `send`, `pause`, `resume`, `abort`, `reset`, `setMessages`, `controller`                                          |
 | `useSearch(provider, options?)`  | `query`, `results`, `state`, `error`, `answer`, `answerSources`, `answerState`, `answerError`, `answerDuration`, `setQuery`, `search`, `ask`, `abort`, `reset`, `controller` |
-| `useUploads(provider, options?)` | `attachments`, `results`, `state`, `activeCount`, `queuedCount`, `add`, `remove`, `retry`, `cancel`, `abortAll`, `reset`, `controller`                                       |
+| `useUploads(provider, options?)` | `attachments`, `results`, `state`, `activeCount`, `queuedCount`, `add`, `remove`, `retry`, `abortAll`, `reset`, `controller`                                                 |
 
 - **Callbacks** in `options` (`onResponseComplete`, `onResults`, `onUploadComplete`…) are always the ones from the latest render.
 - **Other options**: `useAgent` applies the latest render's `model`, `params`, `systemPrompt`, limits and timeouts to the next `send()`. `useSearch` and `useUploads` read theirs when the controller is created.
-- **Provider**: create it outside the component or memoize it. A new provider is swapped in by `useAgent` and `useUploads`, keeping the conversation or the attachments, and aborting anything in flight. `useSearch` starts over with a new controller and empty state.
+- **Provider**: create it outside the component or memoize it. `useAgent` swaps a new provider in and keeps the conversation; `useUploads` swaps it in and keeps the finished attachments. Either aborts what is in flight. `useSearch` starts over with a new controller and empty state.
 - **Unmount** aborts whatever is in flight.
-- **`useUploads`** keeps the attachment list for an `AttachmentPanel`: `add()` lists and uploads, `remove()` cancels and drops, `reset()` empties it. `results` is a new `Map` whenever an upload completes.
+- **`useUploads`** keeps the attachment list for an `AttachmentPanel`: `add()` lists and uploads, `remove()` stops the upload and forgets its result or error, `abortAll()` unlists what had not finished, `reset()` empties the list. `results` is a new `Map` whenever it changes.
 
 ## How It Works
 

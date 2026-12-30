@@ -35,12 +35,15 @@ export interface UseUploadsResult {
   activeCount: number;
   /** Number of uploads waiting for a slot. */
   queuedCount: number;
-  /** List the attachments and queue them for upload. */
+  /**
+   * List the attachments and queue them for upload. An attachment whose id is
+   * already listed replaces it, and its upload starts over.
+   */
   add(attachments: Attachment[]): void;
-  /** Cancel the attachment's upload and drop it from the list. */
+  /** Stop the attachment's upload, forget its result or error, and unlist it. */
   remove(attachmentId: string): void;
   retry(attachmentId: string): void;
-  cancel(attachmentId: string): void;
+  /** Stop every upload and unlist the attachments that had not finished. */
   abortAll(): void;
   /** Abort every upload, clear the results and empty the list. */
   reset(): void;
@@ -76,6 +79,12 @@ function sameSnapshot(a: Snapshot, b: Snapshot): boolean {
   return true;
 }
 
+/** Keep the attachments that finished, either way. */
+function settled(list: Attachment[]): Attachment[] {
+  const kept = list.filter(a => a.status === 'complete' || a.status === 'error');
+  return kept.length === list.length ? list : kept;
+}
+
 /** Replace the attachment with the same id, or return the list unchanged. */
 function replace(list: Attachment[], attachment: Attachment): Attachment[] {
   const index = list.findIndex(a => a.id === attachment.id);
@@ -93,9 +102,9 @@ function replace(list: Attachment[], attachment: Attachment): Attachment[] {
  * - Callbacks: the latest render's are called; changing them recreates nothing.
  * - Other options (`concurrency`, retries, timeout): read when the controller
  *   is created.
- * - Provider: a new one is swapped in with `setProvider()`; the list and the
- *   results survive. Create it outside the component or memoize it; a new
- *   object on every render aborts uploads in flight.
+ * - Provider: a new one is swapped in with `setProvider()`; finished
+ *   attachments and results survive, uploads in flight are aborted and
+ *   unlisted. Create it outside the component or memoize it.
  * - Unmount aborts every upload.
  */
 export function useUploads(
@@ -118,7 +127,10 @@ export function useUploads(
   useDisposeOnUnmount(controller);
 
   useIsomorphicLayoutEffect(() => {
+    // setProvider() aborts uploads in flight; unlist them as abortAll() does.
+    const aborts = controller.state === 'uploading';
     controller.setProvider(provider);
+    if (aborts) setAttachments(settled);
   }, [controller, provider]);
 
   const snapshot = useControllerSnapshot(controller, read, sameSnapshot);
@@ -133,15 +145,19 @@ export function useUploads(
           }
           return next;
         });
+        // A listed id starts over: stop its upload and forget its outcome.
+        for (const attachment of added) controller.remove(attachment.id);
         controller.add(added);
       },
       remove: (attachmentId: string) => {
-        controller.cancel(attachmentId);
+        controller.remove(attachmentId);
         setAttachments(list => list.filter(a => a.id !== attachmentId));
       },
       retry: (attachmentId: string) => controller.retry(attachmentId),
-      cancel: (attachmentId: string) => controller.cancel(attachmentId),
-      abortAll: () => controller.abortAll(),
+      abortAll: () => {
+        controller.abortAll();
+        setAttachments(settled);
+      },
       reset: () => {
         controller.reset();
         setAttachments([]);
