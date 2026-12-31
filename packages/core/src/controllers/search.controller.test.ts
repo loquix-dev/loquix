@@ -1084,6 +1084,36 @@ describe('SearchController: progress', () => {
     controller.dispose();
   });
 
+  it("a new search does not show the previous search's sources", async () => {
+    const controller = new SearchController(provider, { debounce: 0 });
+    const first = controller.search('lit');
+    report(lastCall(provider), { sources: [{ ...docs, status: 'done', count: 5 }] });
+    lastCall(provider).deferred.resolve([{ title: 'lit result' }]);
+    await first;
+
+    void controller.search('react');
+
+    expect(controller.state).to.equal('searching');
+    expect(controller.sources).to.deep.equal([]);
+    // The earlier results stay on screen, as for a plain provider.
+    expect(controller.results).to.deep.equal([{ title: 'lit result' }]);
+    controller.dispose();
+  });
+
+  it('ask() during a re-run of the same query gets the settled results, not partials', async () => {
+    const controller = new SearchController(provider, { debounce: 0 });
+    const first = controller.search('lit');
+    lastCall(provider).deferred.resolve([{ title: 'a' }, { title: 'b' }]);
+    await first;
+
+    void controller.search('lit');
+    report(lastCall(provider), { results: [] });
+    await controller.ask('lit');
+
+    expect(provider.askCalls[0].options.results).to.deep.equal([{ title: 'a' }, { title: 'b' }]);
+    controller.dispose();
+  });
+
   it('an empty query and reset() clear sources', async () => {
     const controller = new SearchController(provider, { debounce: 0 });
     const done = controller.search('lit');

@@ -126,10 +126,17 @@ export function combineSearchProviders(
             results: run.results,
           }));
 
-        const report = (): void => {
-          if (!onProgress) return;
-          const current = groups();
-          onProgress({ sources: current.map(group => group.source), results: merge(current) });
+        /** Report progress; returns false if that failed the search. */
+        const report = (): boolean => {
+          if (!onProgress) return true;
+          try {
+            const current = groups();
+            onProgress({ sources: current.map(group => group.source), results: merge(current) });
+            return true;
+          } catch (error) {
+            failAll(error);
+            return false;
+          }
         };
 
         const finish = (): void => {
@@ -146,14 +153,30 @@ export function combineSearchProviders(
         };
         signal.addEventListener('abort', onAbort, { once: true });
 
+        /** A throwing `merge` or `onProgress` fails the whole search. */
+        const failAll = (error: unknown): void => {
+          if (finished) return;
+          finish();
+          controllers.forEach(controller => controller.abort(error));
+          reject(error);
+        };
+
         const settleIfAllDone = (): void => {
           if (runs.some(run => run.status === 'running')) return;
-          finish();
           if (runs.every(run => run.status === 'error')) {
+            finish();
             reject(firstError?.error);
-          } else {
-            resolve(merge(groups()));
+            return;
           }
+          let results: SearchResult[];
+          try {
+            results = merge(groups());
+          } catch (error) {
+            failAll(error);
+            return;
+          }
+          finish();
+          resolve(results);
         };
 
         const fail = (index: number, error: unknown, startedAt: number): void => {
@@ -161,11 +184,10 @@ export function combineSearchProviders(
           run.status = 'error';
           run.duration = durationLabel(performance.now() - startedAt);
           if (!firstError) firstError = { error };
-          report();
-          settleIfAllDone();
+          if (report()) settleIfAllDone();
         };
 
-        report();
+        if (!report()) return;
 
         list.forEach((entry, index) => {
           const run = runs[index];
@@ -197,8 +219,7 @@ export function combineSearchProviders(
               run.results = tagged;
               run.count = tagged.length;
               run.duration = durationLabel(performance.now() - startedAt);
-              report();
-              settleIfAllDone();
+              if (report()) settleIfAllDone();
             },
             error => {
               if (finished || run.status !== 'running') return;

@@ -261,7 +261,10 @@ export class SearchController implements ReactiveController {
     return this._s.query;
   }
 
-  /** Results for the last completed search. A new array on every change. */
+  /**
+   * Results for the last completed search, or, while a provider reports
+   * progress, the results found so far. A new array on every change.
+   */
   get results(): SearchResult[] {
     return this._s.results;
   }
@@ -387,7 +390,8 @@ export class SearchController implements ReactiveController {
     };
     this._ask = run;
     this._answerQuery = trimmed;
-    const results = this._resultsQuery === trimmed ? [...this._s.results] : [];
+    // The completed results, not the partials of a search still running.
+    const results = this._resultsQuery === trimmed ? [...this._settledResults] : [];
 
     const answerPatch: Partial<Snapshot> = {
       query: trimmed,
@@ -583,9 +587,11 @@ export class SearchController implements ReactiveController {
 
     this._update({
       query,
-      // Partial results of a search this one replaced do not stay on screen.
+      // Partial results of a search this one replaced do not stay on screen;
+      // the last completed results do, until this search reports or settles.
+      // Sources start empty: the old statuses do not describe this search.
       results: this._settledResults,
-      sources: this._settledSources,
+      sources: [],
       state: 'searching',
       error: null,
       ...this._dropStaleAnswer(query),

@@ -252,6 +252,75 @@ describe('combineSearchProviders', () => {
     expect((await call).map(r => r.title)).to.deep.equal(['Post', 'Guide']);
   });
 
+  it('rejects with the error when merge throws', async () => {
+    const docs = new ManualProvider('docs');
+    const blog = new ManualProvider('blog');
+    const combined = combineSearchProviders(
+      [
+        { source: docsSource, provider: docs },
+        { source: blogSource, provider: blog },
+      ],
+      {
+        merge: groups => {
+          if (groups.some(g => g.source.status === 'done')) throw new Error('bad merge');
+          return [];
+        },
+      },
+    );
+    const call = combined.search('lit', {
+      signal: new AbortController().signal,
+      onProgress: () => {},
+    });
+    docs.last.d.resolve([{ title: 'Guide' }]);
+
+    let caught: unknown;
+    try {
+      await call;
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as Error).message).to.equal('bad merge');
+    expect(blog.last.options.signal.aborted).to.equal(true);
+  });
+
+  it('rejects with the error when the final merge throws', async () => {
+    const docs = new ManualProvider('docs');
+    const combined = combineSearchProviders([{ source: docsSource, provider: docs }], {
+      merge: () => {
+        throw new Error('bad final merge');
+      },
+    });
+    // No onProgress: merge runs only for the final results.
+    const call = combined.search('lit', { signal: new AbortController().signal });
+    docs.last.d.resolve([{ title: 'Guide' }]);
+
+    let caught: unknown;
+    try {
+      await call;
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as Error)?.message).to.equal('bad final merge');
+  });
+
+  it('rejects with the error when onProgress throws', async () => {
+    const docs = new ManualProvider('docs');
+    const combined = combineSearchProviders([{ source: docsSource, provider: docs }]);
+    let caught: unknown;
+    try {
+      await combined.search('lit', {
+        signal: new AbortController().signal,
+        onProgress: () => {
+          throw new Error('bad listener');
+        },
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as Error).message).to.equal('bad listener');
+    expect(docs.calls).to.have.length(0);
+  });
+
   it('uses askProvider for ask(), and has no ask() without it', async () => {
     const docs = new ManualProvider('docs');
     expect(combineSearchProviders([{ source: docsSource, provider: docs }]).ask).to.equal(
