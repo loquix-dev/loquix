@@ -124,15 +124,10 @@ function wire(element: Element | undefined) {
 
   const render = () => {
     dialog.results = search.results;
-    dialog.state = search.state === 'searching' ? 'searching' : 'idle';
-    // The results region shows only with results or an empty-state text.
-    dialog.emptyText =
-      search.error?.message ??
-      (search.state === 'complete' && search.results.length === 0
-        ? 'No results found.'
-        : undefined);
+    dialog.state = search.state;
+    dialog.error = search.error?.message;
     dialog.answerContent = search.answer;
-    dialog.answerState = search.answerState === 'idle' ? 'complete' : search.answerState;
+    dialog.answerState = search.answerState;
     dialog.answerError = search.answerError?.message;
     dialog.answerSources = search.answerSources;
     dialog.generatedIn =

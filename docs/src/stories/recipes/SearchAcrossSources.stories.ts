@@ -140,10 +140,8 @@ function wire(element: Element | undefined) {
     dialog.sources = search.sources;
     dialog.activeSource = activeSource;
     dialog.results = results;
-    dialog.state = search.state === 'searching' ? 'searching' : 'idle';
-    dialog.emptyText =
-      search.error?.message ??
-      (search.state === 'complete' && results.length === 0 ? 'No results found.' : undefined);
+    dialog.state = search.state;
+    dialog.error = search.error?.message;
   };
   search.subscribe(render);
   render();

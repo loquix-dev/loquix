@@ -98,6 +98,13 @@ const styles = css`
     display: none;
   }
 
+  .search-error {
+    padding: 16px 12px;
+    color: var(--loquix-error-color, #dc2626);
+    font-size: 0.8125rem;
+    text-align: center;
+  }
+
   .suggestions {
     padding-top: 12px;
   }

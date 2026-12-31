@@ -11651,6 +11651,10 @@
               "name": "results"
             },
             {
+              "description": "Why the search failed, shown in the results region while `state` is `error`.",
+              "name": "error"
+            },
+            {
               "description": "Dialog footer area.",
               "name": "footer"
             }
@@ -11727,12 +11731,21 @@
               "kind": "field",
               "name": "state",
               "type": {
-                "text": "SearchInputState"
+                "text": "SearchState"
               },
               "default": "'idle'",
-              "description": "Lifecycle state shown in the dialog input and source strip.",
+              "description": "Lifecycle of the search, as `SearchController.state` reports it. The\ninput and the source strip show progress while `searching`. Once the\nsearch settles (`complete` or `error`) the results region shows even with\nno results: \"No results found.\" or the `error` message.",
               "attribute": "state",
               "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "error",
+              "type": {
+                "text": "string | undefined"
+              },
+              "description": "Why the search failed, announced in the results region (`part=\"error\"`,\n`role=\"alert\"`) while `state` is `error` and there are no results. An\nempty or missing message shows \"Search failed.\".",
+              "attribute": "error"
             },
             {
               "kind": "field",
@@ -11949,7 +11962,7 @@
               "type": {
                 "text": "string | undefined"
               },
-              "description": "Empty/error message for the built-in results list. When set, the results\nregion stays visible with an empty `results` array so the message shows.",
+              "description": "Message for the built-in results list when there are no results. When\nset, the results region stays visible with an empty `results` array so\nthe message shows. While `state` is `error`, `error` takes its place.",
               "attribute": "empty-text"
             },
             {
@@ -12174,6 +12187,39 @@
             },
             {
               "kind": "method",
+              "name": "_inputState",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "SearchInputState"
+                }
+              },
+              "description": "What the inputs show: progress while searching, nothing otherwise."
+            },
+            {
+              "kind": "method",
+              "name": "_searchError",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "string | null"
+                }
+              },
+              "description": "The failure to show in place of the results, or null when there is none."
+            },
+            {
+              "kind": "method",
+              "name": "_showsEmptyResults",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "boolean"
+                }
+              },
+              "description": "Whether the results region is worth showing with no results in it."
+            },
+            {
+              "kind": "method",
               "name": "_renderTrigger",
               "privacy": "private"
             },
@@ -12256,11 +12302,19 @@
             {
               "name": "state",
               "type": {
-                "text": "SearchInputState"
+                "text": "SearchState"
               },
               "default": "'idle'",
-              "description": "Lifecycle state shown in the dialog input and source strip.",
+              "description": "Lifecycle of the search, as `SearchController.state` reports it. The\ninput and the source strip show progress while `searching`. Once the\nsearch settles (`complete` or `error`) the results region shows even with\nno results: \"No results found.\" or the `error` message.",
               "fieldName": "state"
+            },
+            {
+              "name": "error",
+              "type": {
+                "text": "string | undefined"
+              },
+              "description": "Why the search failed, announced in the results region (`part=\"error\"`,\n`role=\"alert\"`) while `state` is `error` and there are no results. An\nempty or missing message shows \"Search failed.\".",
+              "fieldName": "error"
             },
             {
               "name": "placeholder",
@@ -12429,7 +12483,7 @@
               "type": {
                 "text": "string | undefined"
               },
-              "description": "Empty/error message for the built-in results list. When set, the results\nregion stays visible with an empty `results` array so the message shows.",
+              "description": "Message for the built-in results list when there are no results. When\nset, the results region stays visible with an empty `results` array so\nthe message shows. While `state` is `error`, `error` takes its place.",
               "fieldName": "emptyText"
             }
           ],
@@ -13048,6 +13102,10 @@
               "name": "results"
             },
             {
+              "description": "Why the search failed, shown in the results region while `state` is `error`.",
+              "name": "error"
+            },
+            {
               "description": "Query suggestion area.",
               "name": "suggestions"
             },
@@ -13139,12 +13197,21 @@
               "kind": "field",
               "name": "state",
               "type": {
-                "text": "SearchInputState"
+                "text": "SearchState"
               },
               "default": "'idle'",
-              "description": "Lifecycle state shown in the input and source strip.",
+              "description": "Lifecycle of the search, as `SearchController.state` reports it. The\ninput and the source strip show progress while `searching`. Once the\nsearch settles (`complete` or `error`) the results region shows even with\nno results: \"No results found.\" or the `error` message.",
               "attribute": "state",
               "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "error",
+              "type": {
+                "text": "string | undefined"
+              },
+              "description": "Why the search failed, announced in the results region (`part=\"error\"`,\n`role=\"alert\"`) while `state` is `error` and there are no results. An\nempty or missing message shows \"Search failed.\".",
+              "attribute": "error"
             },
             {
               "kind": "field",
@@ -13361,7 +13428,7 @@
               "type": {
                 "text": "string | undefined"
               },
-              "description": "Empty/error message for the built-in results list. When set, the results\nregion stays visible with an empty `results` array so the message shows.",
+              "description": "Message for the built-in results list when there are no results. When\nset, the results region stays visible with an empty `results` array so\nthe message shows. While `state` is `error`, `error` takes its place.",
               "attribute": "empty-text"
             },
             {
@@ -13502,6 +13569,39 @@
             },
             {
               "kind": "method",
+              "name": "_inputState",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "SearchInputState"
+                }
+              },
+              "description": "What the inputs show: progress while searching, nothing otherwise."
+            },
+            {
+              "kind": "method",
+              "name": "_searchError",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "string | null"
+                }
+              },
+              "description": "The failure to show in place of the results, or null when there is none."
+            },
+            {
+              "kind": "method",
+              "name": "_showsEmptyResults",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "boolean"
+                }
+              },
+              "description": "Whether the results region is worth showing with no results in it."
+            },
+            {
+              "kind": "method",
               "name": "_renderAnswer",
               "privacy": "private"
             },
@@ -13606,11 +13706,19 @@
             {
               "name": "state",
               "type": {
-                "text": "SearchInputState"
+                "text": "SearchState"
               },
               "default": "'idle'",
-              "description": "Lifecycle state shown in the input and source strip.",
+              "description": "Lifecycle of the search, as `SearchController.state` reports it. The\ninput and the source strip show progress while `searching`. Once the\nsearch settles (`complete` or `error`) the results region shows even with\nno results: \"No results found.\" or the `error` message.",
               "fieldName": "state"
+            },
+            {
+              "name": "error",
+              "type": {
+                "text": "string | undefined"
+              },
+              "description": "Why the search failed, announced in the results region (`part=\"error\"`,\n`role=\"alert\"`) while `state` is `error` and there are no results. An\nempty or missing message shows \"Search failed.\".",
+              "fieldName": "error"
             },
             {
               "name": "placeholder",
@@ -13779,7 +13887,7 @@
               "type": {
                 "text": "string | undefined"
               },
-              "description": "Empty/error message for the built-in results list. When set, the results\nregion stays visible with an empty `results` array so the message shows.",
+              "description": "Message for the built-in results list when there are no results. When\nset, the results region stays visible with an empty `results` array so\nthe message shows. While `state` is `error`, `error` takes its place.",
               "fieldName": "emptyText"
             }
           ],

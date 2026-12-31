@@ -63,7 +63,8 @@ interface Run {
 }
 
 function durationLabel(ms: number): string {
-  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+  const rounded = Math.round(ms);
+  return rounded < 1000 ? `${rounded}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
 function abortReason(signal: AbortSignal): unknown {
@@ -73,13 +74,26 @@ function abortReason(signal: AbortSignal): unknown {
 const defaultMerge = (groups: SearchSourceResults[]): SearchResult[] =>
   groups.flatMap(group => group.results);
 
-/** Run several search providers in parallel as one `SearchProvider`. */
+/**
+ * Run several search providers in parallel as one `SearchProvider`.
+ *
+ * A combined provider used as an entry of another shows as one source: its
+ * own sources' progress is not passed on. Throws on no entries, on two
+ * entries with the same source id, and on an `askProvider` without `ask()`.
+ */
 export function combineSearchProviders(
   entries: SearchProviderEntry[],
   options: CombineSearchOptions = {},
 ): SearchProvider {
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new Error('combineSearchProviders() needs at least one entry');
+  }
+  const ids = new Set<string>();
+  for (const { source } of entries) {
+    if (ids.has(source.id)) {
+      throw new Error(`combineSearchProviders() got the source id "${source.id}" twice`);
+    }
+    ids.add(source.id);
   }
   const { askProvider } = options;
   if (askProvider && typeof askProvider.ask !== 'function') {
@@ -123,7 +137,8 @@ export function combineSearchProviders(
               ...(run.count !== undefined ? { count: run.count } : {}),
               ...(run.duration !== undefined ? { duration: run.duration } : {}),
             },
-            results: run.results,
+            // A copy: merge may sort in place, and runs keep the originals.
+            results: [...run.results],
           }));
 
         /** Report progress; returns false if that failed the search. */
@@ -187,7 +202,8 @@ export function combineSearchProviders(
           if (report()) settleIfAllDone();
         };
 
-        if (!report()) return;
+        // A listener may abort or fail the search on this first report.
+        if (!report() || finished) return;
 
         list.forEach((entry, index) => {
           const run = runs[index];
@@ -213,7 +229,7 @@ export function combineSearchProviders(
               if (finished || run.status !== 'running') return;
               clearTimeout(timers[index]);
               const tagged = (Array.isArray(results) ? results : []).map(result =>
-                result.source ? result : { ...result, source: run.identity },
+                result.source ? result : { ...result, source: { ...run.identity } },
               );
               run.status = 'done';
               run.results = tagged;

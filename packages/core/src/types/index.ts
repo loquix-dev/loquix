@@ -131,8 +131,18 @@ export type SearchInputSize = 'md' | 'lg';
 /** Search panel overlay composition. */
 export type SearchPanelVariant = 'detached' | 'integrated';
 
-/** AI answer lifecycle state. */
-export type SearchAnswerState = 'complete' | 'generating' | 'error';
+/**
+ * Lifecycle of a search's results, as `SearchController` reports it and the
+ * search dialog and panel take it.
+ */
+export type SearchState = 'idle' | 'searching' | 'complete' | 'error';
+
+/**
+ * AI answer lifecycle state. `idle` means no answer: the search dialog and
+ * panel hide their built-in answer, and `loquix-search-answer` renders it
+ * like `complete`.
+ */
+export type SearchAnswerState = 'idle' | 'complete' | 'generating' | 'error';
 
 /** Search results layout. */
 export type SearchResultsLayout = 'blended' | 'sectioned';

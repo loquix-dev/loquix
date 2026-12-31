@@ -904,6 +904,15 @@ describe('SearchController: progress', () => {
     expect(controller.state).to.equal('complete');
   });
 
+  it('a failure without any report leaves sources empty', async () => {
+    const controller = new SearchController(provider, { debounce: 0 });
+    const done = controller.search('lit');
+    lastCall(provider).deferred.reject(new Error('down'));
+    await done;
+    expect(controller.state).to.equal('error');
+    expect(controller.sources).to.deep.equal([]);
+  });
+
   it('passes onProgress to the provider', () => {
     const controller = new SearchController(provider);
     void controller.search('lit');

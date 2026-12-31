@@ -224,6 +224,7 @@ export const en: LoquixTranslations = {
   'searchSources.allLabel': 'All',
   'searchSources.errorLabel': 'error',
   'searchResults.empty': 'No results found.',
+  'searchResults.error': 'Search failed.',
   'searchResults.unknownSource': 'Unknown source',
   'searchResults.resultCount': '{count} results',
   'searchResults.resultCountOne': '1 result',

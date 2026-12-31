@@ -5,6 +5,7 @@ import type {
   SearchInputSize,
   SearchInputState,
   SearchAnswerState,
+  SearchState,
   SearchPanelVariant,
   SearchResult,
   SearchResultsLayout,
@@ -37,6 +38,7 @@ import './define-search-results.js';
  * @csspart body - Answer/results area.
  * @csspart answer - Built-in or slotted answer region.
  * @csspart results - Built-in results region, including its empty state.
+ * @csspart error - Why the search failed, shown in the results region while `state` is `error`.
  * @csspart suggestions - Query suggestion area.
  * @csspart footer - Footer area.
  *
@@ -73,9 +75,22 @@ export class LoquixSearchPanel extends LitElement {
   @property({ type: String, reflect: true })
   variant: SearchPanelVariant = 'detached';
 
-  /** Lifecycle state shown in the input and source strip. */
+  /**
+   * Lifecycle of the search, as `SearchController.state` reports it. The
+   * input and the source strip show progress while `searching`. Once the
+   * search settles (`complete` or `error`) the results region shows even with
+   * no results: "No results found." or the `error` message.
+   */
   @property({ type: String, reflect: true })
-  state: SearchInputState = 'idle';
+  state: SearchState = 'idle';
+
+  /**
+   * Why the search failed, announced in the results region (`part="error"`,
+   * `role="alert"`) while `state` is `error` and there are no results. An
+   * empty or missing message shows "Search failed.".
+   */
+  @property({ type: String })
+  error?: string;
 
   /** Placeholder text for the input. */
   @property({ type: String })
@@ -166,8 +181,9 @@ export class LoquixSearchPanel extends LitElement {
   resultsLayout: SearchResultsLayout = 'blended';
 
   /**
-   * Empty/error message for the built-in results list. When set, the results
-   * region stays visible with an empty `results` array so the message shows.
+   * Message for the built-in results list when there are no results. When
+   * set, the results region stays visible with an empty `results` array so
+   * the message shows. While `state` is `error`, `error` takes its place.
    */
   @property({ type: String, attribute: 'empty-text' })
   emptyText?: string;
@@ -270,14 +286,31 @@ export class LoquixSearchPanel extends LitElement {
     return this.state === 'searching' ? 'progress' : 'filters';
   }
 
+  /** What the inputs show: progress while searching, nothing otherwise. */
+  private _inputState(): SearchInputState {
+    return this.state === 'searching' ? 'searching' : 'idle';
+  }
+
+  /** The failure to show in place of the results, or null when there is none. */
+  private _searchError(): string | null {
+    if (this.state !== 'error' || this.results.length > 0) return null;
+    return this.error || this._localize.term('searchResults.error');
+  }
+
+  /** Whether the results region is worth showing with no results in it. */
+  private _showsEmptyResults(): boolean {
+    return this.state === 'complete' || this.state === 'error' || !!this.emptyText;
+  }
+
   private _renderAnswer() {
     if (this.hideAnswer) return nothing;
     const hasBuiltInAnswer =
-      this.answerState === 'generating' ||
-      this.answerState === 'error' ||
-      this.answerContent ||
-      this.answerSources.length > 0 ||
-      this.model;
+      this.answerState !== 'idle' &&
+      (this.answerState === 'generating' ||
+        this.answerState === 'error' ||
+        this.answerContent ||
+        this.answerSources.length > 0 ||
+        this.model);
 
     return html`
       <div part="answer" class="answer" ?hidden=${!hasBuiltInAnswer && !this._hasAnswerSlotContent}>
@@ -314,14 +347,21 @@ export class LoquixSearchPanel extends LitElement {
 
   private _renderResults() {
     if (this.hideResults) return nothing;
+    const searchError = this._searchError();
 
     return html`
-      <div part="results" class="results" ?hidden=${this.results.length === 0 && !this.emptyText}>
-        <loquix-search-results
-          layout=${this.resultsLayout}
-          empty-text=${this.emptyText ?? nothing}
-          .results=${this.results}
-        ></loquix-search-results>
+      <div
+        part="results"
+        class="results"
+        ?hidden=${this.results.length === 0 && !this._showsEmptyResults()}
+      >
+        ${searchError === null
+          ? html`<loquix-search-results
+              layout=${this.resultsLayout}
+              empty-text=${this.emptyText ?? nothing}
+              .results=${this.results}
+            ></loquix-search-results>`
+          : html`<div part="error" class="search-error" role="alert">${searchError}</div>`}
       </div>
     `;
   }
@@ -336,7 +376,7 @@ export class LoquixSearchPanel extends LitElement {
             part="input"
             mode=${this.mode}
             size=${this.size}
-            state=${this.state}
+            state=${this._inputState()}
             .value=${this.value}
             placeholder=${this.placeholder ?? nothing}
             kbd=${this.kbd ?? nothing}

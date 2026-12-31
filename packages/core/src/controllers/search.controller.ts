@@ -1,17 +1,23 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import type { AskResponse, SearchProgress, SearchProvider } from '../providers/search-provider.js';
-import type { SearchResult, SearchSource, Source } from '../types/index.js';
+import type {
+  SearchAnswerState,
+  SearchResult,
+  SearchSource,
+  SearchState,
+  Source,
+} from '../types/index.js';
 import { ChangeNotifier, isControllerHost } from '../utility/change-notifier.js';
 import { StreamingController, sanitizeTimeoutMs } from './streaming.controller.js';
 
 /** Lifecycle of the results for the current query. */
-export type SearchState = 'idle' | 'searching' | 'complete' | 'error';
+export type { SearchState };
 
 /**
- * Lifecycle of the AI answer. `loquix-search-answer` has no `idle` state:
- * map `idle` to `complete` (with empty content the answer region stays hidden).
+ * Lifecycle of the AI answer: the same values the search dialog and panel
+ * take as `answerState`.
  */
-export type SearchAnswerControllerState = 'idle' | 'generating' | 'complete' | 'error';
+export type SearchAnswerControllerState = SearchAnswerState;
 
 export interface SearchControllerOptions {
   /**
