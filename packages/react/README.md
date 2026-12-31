@@ -75,11 +75,11 @@ function Chat() {
 
 The hooks are also exported from `@loquix/react`. Import them from `@loquix/react/hooks` to load the hooks without registering any custom element.
 
-| Hook                             | Returns                                                                                                                                                                      |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `useAgent(provider, options?)`   | `state`, `messages`, `currentResponseText`, `isStreaming`, `send`, `pause`, `resume`, `abort`, `reset`, `setMessages`, `controller`                                          |
-| `useSearch(provider, options?)`  | `query`, `results`, `state`, `error`, `answer`, `answerSources`, `answerState`, `answerError`, `answerDuration`, `setQuery`, `search`, `ask`, `abort`, `reset`, `controller` |
-| `useUploads(provider, options?)` | `attachments`, `results`, `state`, `activeCount`, `queuedCount`, `add`, `remove`, `retry`, `abortAll`, `reset`, `controller`                                                 |
+| Hook                             | Returns                                                                                                                                                                                 |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useAgent(provider, options?)`   | `state`, `messages`, `currentResponseText`, `isStreaming`, `send`, `pause`, `resume`, `abort`, `reset`, `setMessages`, `controller`                                                     |
+| `useSearch(provider, options?)`  | `query`, `results`, `sources`, `state`, `error`, `answer`, `answerSources`, `answerState`, `answerError`, `answerDuration`, `setQuery`, `search`, `ask`, `abort`, `reset`, `controller` |
+| `useUploads(provider, options?)` | `attachments`, `results`, `state`, `activeCount`, `queuedCount`, `add`, `remove`, `retry`, `abortAll`, `reset`, `controller`                                                            |
 
 - **Callbacks** in `options` (`onResponseComplete`, `onResults`, `onUploadComplete`…) are always the ones from the latest render.
 - **Other options**: `useAgent` applies the latest render's `model`, `params`, `systemPrompt`, limits and timeouts to the next `send()`. `useSearch` and `useUploads` read theirs when the controller is created.

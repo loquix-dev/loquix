@@ -3,7 +3,7 @@ import type {
   AgentMessage,
   AgentSendOptions,
 } from '@loquix/core/providers/agent-provider';
-import type { SearchProvider } from '@loquix/core/providers/search-provider';
+import type { SearchOptions, SearchProvider } from '@loquix/core/providers/search-provider';
 import type { UploadProvider, UploadResult } from '@loquix/core/providers/upload-provider';
 import type { Attachment, SearchResult } from '@loquix/core';
 
@@ -59,6 +59,7 @@ export function fakeSearch(name = 'fake-search') {
     query: string;
     signal: AbortSignal;
     settle: ReturnType<typeof deferred<SearchResult[]>>;
+    report: NonNullable<SearchOptions['onProgress']>;
   }[] = [];
   const answers: {
     query: string;
@@ -69,7 +70,12 @@ export function fakeSearch(name = 'fake-search') {
     name,
     search(query, options) {
       const settle = deferred<SearchResult[]>();
-      searches.push({ query, signal: options.signal, settle });
+      searches.push({
+        query,
+        signal: options.signal,
+        settle,
+        report: update => options.onProgress?.(update),
+      });
       return settle.promise;
     },
     async ask(query, options) {

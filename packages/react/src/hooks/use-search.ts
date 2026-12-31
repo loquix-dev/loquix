@@ -6,7 +6,7 @@ import {
   type SearchState,
 } from '@loquix/core/controllers/search.controller';
 import type { SearchProvider } from '@loquix/core/providers/search-provider';
-import type { SearchResult, Source } from '@loquix/core';
+import type { SearchResult, SearchSource, Source } from '@loquix/core';
 import {
   latestCallbacks,
   useControllerSnapshot,
@@ -27,6 +27,8 @@ export interface UseSearchResult {
   query: string;
   /** Results for the current query. */
   results: SearchResult[];
+  /** The sources a provider that searches several of them reports, with their status. */
+  sources: SearchSource[];
   /** Lifecycle of the results. */
   state: SearchState;
   /** Why the last search failed, if it did. */
@@ -54,6 +56,7 @@ function read(controller: SearchController) {
   return {
     query: controller.query,
     results: controller.results,
+    sources: controller.sources,
     state: controller.state,
     error: controller.error,
     answer: controller.answer,

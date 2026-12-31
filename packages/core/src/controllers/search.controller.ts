@@ -1,6 +1,6 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
-import type { AskResponse, SearchProvider } from '../providers/search-provider.js';
-import type { SearchResult, Source } from '../types/index.js';
+import type { AskResponse, SearchProgress, SearchProvider } from '../providers/search-provider.js';
+import type { SearchResult, SearchSource, Source } from '../types/index.js';
 import { ChangeNotifier, isControllerHost } from '../utility/change-notifier.js';
 import { StreamingController, sanitizeTimeoutMs } from './streaming.controller.js';
 
@@ -54,6 +54,7 @@ export interface SearchControllerOptions {
 interface Snapshot {
   query: string;
   results: SearchResult[];
+  sources: SearchSource[];
   state: SearchState;
   error: Error | null;
   answer: string;
@@ -67,6 +68,7 @@ function initialSnapshot(): Snapshot {
   return {
     query: '',
     results: [],
+    sources: [],
     state: 'idle',
     error: null,
     answer: '',
@@ -83,6 +85,8 @@ interface SearchRun {
   abort: AbortController;
   timer: ReturnType<typeof setTimeout> | undefined;
   done: boolean;
+  /** The provider reported sources for this run through `onProgress`. */
+  reportedSources: boolean;
 }
 
 /** One ask call. */
@@ -109,6 +113,11 @@ function discardResponse(response: AskResponse | undefined): void {
       () => {},
     );
   }
+}
+
+/** Sources of a run that ended: any source still running gets `status`. */
+function settleSources(sources: SearchSource[], status: 'done' | 'error'): SearchSource[] {
+  return sources.map(source => (source.status === 'running' ? { ...source, status } : source));
 }
 
 function toError(value: unknown): Error {
@@ -149,6 +158,10 @@ export class SearchController implements ReactiveController {
   private _s: Snapshot = initialSnapshot();
   /** The query `results` belong to, or `null` before any search completed. */
   private _resultsQuery: string | null = null;
+  /** Sources of the last search that completed; shown again when a later one is aborted. */
+  private _settledSources: SearchSource[] = [];
+  /** Results of the last search that completed (`_resultsQuery`). */
+  private _settledResults: SearchResult[] = [];
   private _search: SearchRun | null = null;
   private _debounceTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   private _ask: AskRun | null = null;
@@ -248,9 +261,22 @@ export class SearchController implements ReactiveController {
     return this._s.query;
   }
 
-  /** Results for the last completed search. A new array on every change. */
+  /**
+   * Results for the last completed search, or, while a provider reports
+   * progress, the results found so far. A new array on every change.
+   */
   get results(): SearchResult[] {
     return this._s.results;
+  }
+
+  /**
+   * The sources the provider reported through `SearchOptions.onProgress`,
+   * with their status, count and duration. Empty for a provider that never
+   * reports. When a search ends, a source still `running` becomes `done`, or
+   * `error` if the search failed.
+   */
+  get sources(): SearchSource[] {
+    return this._s.sources;
   }
 
   get state(): SearchState {
@@ -307,7 +333,7 @@ export class SearchController implements ReactiveController {
     const patch: Partial<Snapshot> = { query: trimmed, ...this._dropStaleAnswer(trimmed) };
     // A search for another query is superseded now, not when the next one starts.
     if (this._search !== null && this._search.query !== trimmed && this._abortSearch()) {
-      patch.state = this._resultsQuery === null ? 'idle' : 'complete';
+      Object.assign(patch, this._settledView());
     }
     this._update(patch);
     this._debounceTimer = setTimeout(() => {
@@ -364,7 +390,8 @@ export class SearchController implements ReactiveController {
     };
     this._ask = run;
     this._answerQuery = trimmed;
-    const results = this._resultsQuery === trimmed ? [...this._s.results] : [];
+    // The completed results, not the partials of a search still running.
+    const results = this._resultsQuery === trimmed ? [...this._settledResults] : [];
 
     const answerPatch: Partial<Snapshot> = {
       query: trimmed,
@@ -409,7 +436,7 @@ export class SearchController implements ReactiveController {
     this._cancelDebounce();
     const patch: Partial<Snapshot> = {};
     if (this._abortSearch()) {
-      patch.state = this._resultsQuery === null ? 'idle' : 'complete';
+      Object.assign(patch, this._settledView());
     }
     if (this._abortAsk()) {
       patch.answerState = this._s.answer ? 'complete' : 'idle';
@@ -423,7 +450,7 @@ export class SearchController implements ReactiveController {
     this._abortSearch();
     this._abortAsk();
     this._dropAskRun();
-    this._resultsQuery = null;
+    this._forgetSettled();
     this._answerQuery = null;
     this._update(initialSnapshot());
   }
@@ -540,7 +567,13 @@ export class SearchController implements ReactiveController {
   /** Search `query`; `extra` joins the first update, so the caller's change notifies once. */
   private async _runSearch(query: string, extra: Partial<Snapshot> = {}): Promise<void> {
     this._abortSearch();
-    const run: SearchRun = { query, abort: new AbortController(), timer: undefined, done: false };
+    const run: SearchRun = {
+      query,
+      abort: new AbortController(),
+      timer: undefined,
+      done: false,
+      reportedSources: false,
+    };
     this._search = run;
 
     if (this._searchTimeout > 0) {
@@ -548,12 +581,17 @@ export class SearchController implements ReactiveController {
         if (!this._isCurrent(run)) return;
         this._finish(run);
         run.abort.abort(new DOMException('Search timed out', 'TimeoutError'));
-        this._failSearch(new Error(`Search timed out after ${this._searchTimeout} ms`));
+        this._failSearch(new Error(`Search timed out after ${this._searchTimeout} ms`), run);
       }, this._searchTimeout);
     }
 
     this._update({
       query,
+      // Partial results of a search this one replaced do not stay on screen;
+      // the last completed results do, until this search reports or settles.
+      // Sources start empty: the old statuses do not describe this search.
+      results: this._settledResults,
+      sources: [],
       state: 'searching',
       error: null,
       ...this._dropStaleAnswer(query),
@@ -564,25 +602,61 @@ export class SearchController implements ReactiveController {
 
     let results: SearchResult[];
     try {
-      results = await this._provider.search(query, { signal: run.abort.signal });
+      results = await this._provider.search(query, {
+        signal: run.abort.signal,
+        onProgress: update => this._applyProgress(run, update),
+      });
     } catch (error) {
       if (!this._isCurrent(run)) return;
       this._finish(run);
-      this._failSearch(toError(error));
+      this._failSearch(toError(error), run);
       return;
     }
     if (!this._isCurrent(run)) return;
     this._finish(run);
     const copy = Array.isArray(results) ? [...results] : [];
+    const sources = run.reportedSources ? settleSources(this._s.sources, 'done') : [];
     this._resultsQuery = query;
-    this._update({ results: copy, state: 'complete', error: null });
+    this._settledResults = copy;
+    this._settledSources = sources;
+    this._update({ results: copy, sources, state: 'complete', error: null });
     this._options.onResults?.(copy, query);
   }
 
-  private _failSearch(error: Error): void {
-    this._resultsQuery = null;
-    this._update({ results: [], state: 'error', error });
+  /** A progress report from `run`; ignored once it is superseded or settled. */
+  private _applyProgress(run: SearchRun, update: SearchProgress): void {
+    if (!this._isCurrent(run) || !update || typeof update !== 'object') return;
+    const patch: Partial<Snapshot> = {};
+    if (Array.isArray(update.sources)) {
+      run.reportedSources = true;
+      patch.sources = [...update.sources];
+    }
+    if (Array.isArray(update.results)) {
+      patch.results = [...update.results];
+    }
+    this._update(patch);
+  }
+
+  private _failSearch(error: Error, run: SearchRun): void {
+    this._forgetSettled();
+    const sources = run.reportedSources ? settleSources(this._s.sources, 'error') : [];
+    this._update({ results: [], sources, state: 'error', error });
     this._options.onError?.(error, 'search');
+  }
+
+  /** What an aborted search leaves on screen: the last completed search, if any. */
+  private _settledView(): Partial<Snapshot> {
+    return {
+      results: this._settledResults,
+      sources: this._settledSources,
+      state: this._resultsQuery === null ? 'idle' : 'complete',
+    };
+  }
+
+  private _forgetSettled(): void {
+    this._resultsQuery = null;
+    this._settledResults = [];
+    this._settledSources = [];
   }
 
   /** Whether `run` is the latest search and has not settled. */
@@ -613,10 +687,11 @@ export class SearchController implements ReactiveController {
   /** Empty query: no search, no results. */
   private _clearSearch(): void {
     this._abortSearch();
-    this._resultsQuery = null;
+    this._forgetSettled();
     this._update({
       query: '',
       results: [],
+      sources: [],
       state: 'idle',
       error: null,
       ...this._dropStaleAnswer(''),

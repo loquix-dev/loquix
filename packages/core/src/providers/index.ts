@@ -15,4 +15,10 @@ export type {
   AgentProvider,
 } from './agent-provider.js';
 
-export type { SearchOptions, AskOptions, AskResponse, SearchProvider } from './search-provider.js';
+export type {
+  SearchOptions,
+  SearchProgress,
+  AskOptions,
+  AskResponse,
+  SearchProvider,
+} from './search-provider.js';

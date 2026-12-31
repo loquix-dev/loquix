@@ -20,7 +20,7 @@
  * ```
  */
 
-import type { SearchResult, Source } from '../types/index.js';
+import type { SearchResult, SearchSource, Source } from '../types/index.js';
 
 /** Options passed to `SearchProvider.search()`. */
 export interface SearchOptions {
@@ -31,6 +31,24 @@ export interface SearchOptions {
    * ignores the signal.
    */
   signal: AbortSignal;
+  /**
+   * Report progress before the returned promise settles: results so far and
+   * the status of each source. For providers that search several sources;
+   * others ignore it. `SearchController` always passes it, and ignores calls
+   * made after the promise settled or after the search was superseded.
+   */
+  onProgress?(update: SearchProgress): void;
+}
+
+/** Progress reported through `SearchOptions.onProgress`. */
+export interface SearchProgress {
+  /** Every source with its current status. Replaces the previous list. */
+  sources?: SearchSource[];
+  /**
+   * Every result found so far. Replaces the previous partial list; the
+   * results the promise resolves with replace it in turn.
+   */
+  results?: SearchResult[];
 }
 
 /** Options passed to `SearchProvider.ask()`. */

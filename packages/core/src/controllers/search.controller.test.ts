@@ -7,7 +7,7 @@ import type {
   SearchOptions,
   SearchProvider,
 } from '../providers/search-provider.js';
-import type { SearchResult, Source } from '../types/index.js';
+import type { SearchResult, SearchSource, Source } from '../types/index.js';
 
 // === Test helpers ===
 
@@ -875,6 +875,290 @@ describe('SearchController: superseded work', () => {
     const given = provider.askCalls[0].options.results;
     expect(given).to.deep.equal(controller.results);
     expect(given).to.not.equal(controller.results);
+    controller.dispose();
+  });
+});
+
+// === Progress from providers that fan out ===
+
+const docs: SearchSource = { id: 'docs', name: 'Docs' };
+const blog: SearchSource = { id: 'blog', name: 'Blog' };
+
+function report(call: SearchCall, update: Parameters<NonNullable<SearchOptions['onProgress']>>[0]) {
+  call.options.onProgress?.(update);
+}
+
+describe('SearchController: progress', () => {
+  let provider: MockSearchProvider;
+
+  beforeEach(() => {
+    provider = new MockSearchProvider();
+  });
+
+  it('sources is empty initially and for a provider that never reports', async () => {
+    provider.autoResolve = true;
+    const controller = new SearchController(provider, { debounce: 0 });
+    expect(controller.sources).to.deep.equal([]);
+    await controller.search('lit');
+    expect(controller.sources).to.deep.equal([]);
+    expect(controller.state).to.equal('complete');
+  });
+
+  it('passes onProgress to the provider', () => {
+    const controller = new SearchController(provider);
+    void controller.search('lit');
+    expect(lastCall(provider).options.onProgress).to.be.a('function');
+    controller.dispose();
+  });
+
+  it('a report updates results and sources while searching, once per report', () => {
+    const seen: SearchResult[][] = [];
+    const controller = new SearchController(provider, { onResults: r => seen.push(r) });
+    void controller.search('lit');
+    const counter = countNotifications(controller);
+
+    report(lastCall(provider), {
+      sources: [
+        { ...docs, status: 'done', count: 1 },
+        { ...blog, status: 'running' },
+      ],
+      results: [{ title: 'Docs hit', source: docs }],
+    });
+
+    expect(controller.state).to.equal('searching');
+    expect(controller.results).to.deep.equal([{ title: 'Docs hit', source: docs }]);
+    expect(controller.sources.map(s => s.status)).to.deep.equal(['done', 'running']);
+    expect(counter.count).to.equal(1);
+    expect(seen).to.have.length(0);
+    controller.dispose();
+  });
+
+  it('a report with only sources keeps the results', () => {
+    const controller = new SearchController(provider);
+    void controller.search('lit');
+    report(lastCall(provider), { results: [{ title: 'a' }] });
+    report(lastCall(provider), { sources: [{ ...docs, status: 'running' }] });
+    expect(controller.results).to.deep.equal([{ title: 'a' }]);
+    expect(controller.sources).to.have.length(1);
+    controller.dispose();
+  });
+
+  it('the resolved results replace the partials and running sources become done', async () => {
+    const controller = new SearchController(provider);
+    const done = controller.search('lit');
+    const call = lastCall(provider);
+    report(call, {
+      sources: [
+        { ...docs, status: 'done', count: 1 },
+        { ...blog, status: 'running' },
+      ],
+      results: [{ title: 'partial' }],
+    });
+    call.deferred.resolve([{ title: 'final' }]);
+    await done;
+
+    expect(controller.state).to.equal('complete');
+    expect(controller.results).to.deep.equal([{ title: 'final' }]);
+    expect(controller.sources.map(s => s.status)).to.deep.equal(['done', 'done']);
+  });
+
+  it('ignores a report from a superseded search', async () => {
+    const controller = new SearchController(provider, { debounce: 0 });
+    void controller.search('lit');
+    const first = lastCall(provider);
+    void controller.search('react');
+
+    report(first, { sources: [{ ...docs, status: 'running' }], results: [{ title: 'stale' }] });
+
+    expect(controller.results).to.deep.equal([]);
+    expect(controller.sources).to.deep.equal([]);
+    controller.dispose();
+  });
+
+  it('ignores a report after the search settled', async () => {
+    const controller = new SearchController(provider);
+    const done = controller.search('lit');
+    const call = lastCall(provider);
+    call.deferred.resolve([{ title: 'final' }]);
+    await done;
+    const counter = countNotifications(controller);
+
+    report(call, { sources: [{ ...docs, status: 'running' }], results: [{ title: 'late' }] });
+
+    expect(controller.results).to.deep.equal([{ title: 'final' }]);
+    expect(controller.sources).to.deep.equal([]);
+    expect(counter.count).to.equal(0);
+  });
+
+  it('a failed search marks running sources as errors', async () => {
+    const controller = new SearchController(provider);
+    const done = controller.search('lit');
+    const call = lastCall(provider);
+    report(call, {
+      sources: [
+        { ...docs, status: 'done', count: 1 },
+        { ...blog, status: 'running' },
+      ],
+      results: [{ title: 'partial' }],
+    });
+    call.deferred.reject(new Error('boom'));
+    await done;
+
+    expect(controller.state).to.equal('error');
+    expect(controller.results).to.deep.equal([]);
+    expect(controller.sources.map(s => s.status)).to.deep.equal(['done', 'error']);
+  });
+
+  it('a timed out search marks running sources as errors', async () => {
+    provider.ignoreAbort = true;
+    const controller = new SearchController(provider, { searchTimeout: 30 });
+    void controller.search('lit');
+    report(lastCall(provider), { sources: [{ ...docs, status: 'running' }] });
+    await wait(60);
+
+    expect(controller.state).to.equal('error');
+    expect(controller.sources.map(s => s.status)).to.deep.equal(['error']);
+  });
+
+  it('abort() brings back the last settled results and sources', async () => {
+    const controller = new SearchController(provider, { debounce: 0 });
+    const first = controller.search('lit');
+    report(lastCall(provider), { sources: [{ ...docs, status: 'running' }] });
+    lastCall(provider).deferred.resolve([{ title: 'lit result' }]);
+    await first;
+    const settledSources = controller.sources;
+
+    void controller.search('react');
+    report(lastCall(provider), {
+      sources: [{ ...blog, status: 'running' }],
+      results: [{ title: 'react partial' }],
+    });
+    controller.abort();
+
+    expect(controller.state).to.equal('complete');
+    expect(controller.results).to.deep.equal([{ title: 'lit result' }]);
+    expect(controller.sources).to.deep.equal(settledSources);
+  });
+
+  it('abort() with nothing settled clears partials and goes idle', () => {
+    const controller = new SearchController(provider);
+    void controller.search('lit');
+    report(lastCall(provider), {
+      sources: [{ ...docs, status: 'running' }],
+      results: [{ title: 'partial' }],
+    });
+    controller.abort();
+
+    expect(controller.state).to.equal('idle');
+    expect(controller.results).to.deep.equal([]);
+    expect(controller.sources).to.deep.equal([]);
+  });
+
+  it('a new query supersedes partials as abort() does', async () => {
+    const controller = new SearchController(provider, { debounce: 50 });
+    void controller.search('lit');
+    report(lastCall(provider), {
+      sources: [{ ...docs, status: 'running' }],
+      results: [{ title: 'partial' }],
+    });
+    controller.setQuery('react');
+
+    expect(controller.state).to.equal('idle');
+    expect(controller.results).to.deep.equal([]);
+    expect(controller.sources).to.deep.equal([]);
+    controller.dispose();
+  });
+
+  it('a new search drops the partials of the one it replaces', () => {
+    const controller = new SearchController(provider);
+    void controller.search('lit');
+    report(lastCall(provider), {
+      sources: [{ ...docs, status: 'running' }],
+      results: [{ title: 'lit partial' }],
+    });
+    void controller.search('react');
+
+    expect(controller.state).to.equal('searching');
+    expect(controller.results).to.deep.equal([]);
+    expect(controller.sources).to.deep.equal([]);
+    controller.dispose();
+  });
+
+  it("a new search does not show the previous search's sources", async () => {
+    const controller = new SearchController(provider, { debounce: 0 });
+    const first = controller.search('lit');
+    report(lastCall(provider), { sources: [{ ...docs, status: 'done', count: 5 }] });
+    lastCall(provider).deferred.resolve([{ title: 'lit result' }]);
+    await first;
+
+    void controller.search('react');
+
+    expect(controller.state).to.equal('searching');
+    expect(controller.sources).to.deep.equal([]);
+    // The earlier results stay on screen, as for a plain provider.
+    expect(controller.results).to.deep.equal([{ title: 'lit result' }]);
+    controller.dispose();
+  });
+
+  it('ask() during a re-run of the same query gets the settled results, not partials', async () => {
+    const controller = new SearchController(provider, { debounce: 0 });
+    const first = controller.search('lit');
+    lastCall(provider).deferred.resolve([{ title: 'a' }, { title: 'b' }]);
+    await first;
+
+    void controller.search('lit');
+    report(lastCall(provider), { results: [] });
+    await controller.ask('lit');
+
+    expect(provider.askCalls[0].options.results).to.deep.equal([{ title: 'a' }, { title: 'b' }]);
+    controller.dispose();
+  });
+
+  it('an empty query and reset() clear sources', async () => {
+    const controller = new SearchController(provider, { debounce: 0 });
+    const done = controller.search('lit');
+    report(lastCall(provider), { sources: [{ ...docs, status: 'done', count: 0 }] });
+    lastCall(provider).deferred.resolve([]);
+    await done;
+    expect(controller.sources).to.have.length(1);
+
+    controller.setQuery('');
+    expect(controller.sources).to.deep.equal([]);
+
+    const again = controller.search('lit');
+    report(lastCall(provider), { sources: [{ ...docs, status: 'done', count: 0 }] });
+    lastCall(provider).deferred.resolve([]);
+    await again;
+    controller.reset();
+    expect(controller.sources).to.deep.equal([]);
+  });
+
+  it('applies a report made synchronously inside search()', async () => {
+    const sync: SearchProvider = {
+      name: 'sync',
+      search(_query, options) {
+        options.onProgress?.({ sources: [{ ...docs, status: 'running' }] });
+        return new Promise(() => {});
+      },
+    };
+    const controller = new SearchController(sync);
+    void controller.search('lit');
+    expect(controller.sources.map(s => s.status)).to.deep.equal(['running']);
+    expect(controller.state).to.equal('searching');
+    controller.dispose();
+  });
+
+  it('copies the reported arrays', () => {
+    const controller = new SearchController(provider);
+    void controller.search('lit');
+    const results: SearchResult[] = [{ title: 'a' }];
+    const sources: SearchSource[] = [{ ...docs, status: 'running' }];
+    report(lastCall(provider), { results, sources });
+    results.push({ title: 'b' });
+    sources.push(blog);
+
+    expect(controller.results).to.have.length(1);
+    expect(controller.sources).to.have.length(1);
     controller.dispose();
   });
 });

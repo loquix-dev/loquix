@@ -10,6 +10,7 @@ export type {
   AgentResponse,
   SearchProvider,
   SearchOptions,
+  SearchProgress,
   AskOptions,
   AskResponse,
 } from './providers/index.js';
@@ -171,6 +172,12 @@ export type { UploadState, UploadControllerOptions } from './controllers/upload.
 export { AgentController } from './controllers/agent.controller.js';
 export type { AgentState, AgentControllerOptions } from './controllers/agent.controller.js';
 export { SearchController } from './controllers/search.controller.js';
+export { combineSearchProviders } from './providers/combine-search-providers.js';
+export type {
+  SearchProviderEntry,
+  SearchSourceResults,
+  CombineSearchOptions,
+} from './providers/combine-search-providers.js';
 export type {
   SearchState,
   SearchAnswerControllerState,
