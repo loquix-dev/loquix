@@ -28,7 +28,24 @@ describe('useSearch', () => {
     expect(hook.current.results.map(r => r.id)).toEqual(['1']);
   });
 
-  it('streams an answer', async () => {
+  it('renders the sources a provider reports', async () => {
+    const search = fakeSearch();
+    const { result: hook } = renderHook(() => useSearch(search.provider));
+    expect(hook.current.sources).toEqual([]);
+    act(() => void hook.current.search('cats'));
+    act(() =>
+      search.searches[0].report({
+        sources: [{ id: 'docs', name: 'Docs', status: 'running' }],
+        results: [result('partial')],
+      }),
+    );
+    expect(hook.current.sources.map(s => s.status)).toEqual(['running']);
+    expect(hook.current.results.map(r => r.id)).toEqual(['partial']);
+    await act(async () => search.searches[0].settle.resolve([result('1')]));
+    expect(hook.current.sources.map(s => s.status)).toEqual(['done']);
+  });
+
+    it('streams an answer', async () => {
     const search = fakeSearch();
     const { result: hook } = renderHook(() => useSearch(search.provider, { debounce: 0 }));
     await act(() => hook.current.ask('cats'));
