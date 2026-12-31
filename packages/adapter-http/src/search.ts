@@ -77,7 +77,9 @@ async function runSearch(
   let json: unknown;
   try {
     json = await response.json();
-  } catch {
+  } catch (error) {
+    // An abort while the body streams in is an abort, not a bad body.
+    if (searchOptions.signal.aborted) throw error;
     throw new HttpAgentError(
       response.status,
       `HTTP ${response.status}: search response is not JSON`,
