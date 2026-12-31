@@ -10,6 +10,7 @@ export type {
   AgentResponse,
   SearchProvider,
   SearchOptions,
+  SearchProgress,
   AskOptions,
   AskResponse,
 } from './providers/index.js';
