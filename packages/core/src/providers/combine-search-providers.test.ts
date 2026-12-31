@@ -363,6 +363,90 @@ describe('combineSearchProviders', () => {
     expect(reports[reports.length - 1].sources?.[0].duration).to.match(/^1\.\ds$/);
   });
 
+  it('starts no provider when a listener aborts on the first report', async () => {
+    const docsP = new ManualProvider('d');
+    const outer = new AbortController();
+    const search = combineSearchProviders([{ source: docsSource, provider: docsP }]).search('lit', {
+      signal: outer.signal,
+      onProgress: () => outer.abort(),
+    });
+    let rejected = false;
+    await search.catch(() => (rejected = true));
+    expect(rejected).to.be.true;
+    expect(docsP.calls).to.have.length(0);
+  });
+
+  it('labels a duration just under a second as 1.0s, not 1000ms', async () => {
+    const original = performance.now;
+    const times = [0, 999.6];
+    performance.now = () => times.shift() ?? 999.6;
+    try {
+      const reports: SearchProgress[] = [];
+      await combineSearchProviders([
+        { source: docsSource, provider: { name: 'fast', search: async () => [] } },
+      ]).search('lit', { signal: new AbortController().signal, onProgress: u => reports.push(u) });
+      expect(reports[reports.length - 1].sources?.[0].duration).to.equal('1.0s');
+    } finally {
+      performance.now = original;
+    }
+  });
+
+  it('hands merge copies, so a merge that sorts in place changes nothing later', async () => {
+    const docsP = new ManualProvider('d');
+    const blogP = new ManualProvider('b');
+    const merged: string[][] = [];
+    const provider = combineSearchProviders(
+      [
+        { source: docsSource, provider: docsP },
+        { source: blogSource, provider: blogP },
+      ],
+      {
+        merge: groups => {
+          for (const group of groups) group.results.reverse();
+          const all = groups.flatMap(group => group.results);
+          merged.push(all.map(r => r.title));
+          return all;
+        },
+      },
+    );
+    const done = provider.search('lit', {
+      signal: new AbortController().signal,
+      onProgress: () => {},
+    });
+    docsP.last.d.resolve([{ title: 'A' }, { title: 'B' }]);
+    await wait(0);
+    blogP.last.d.resolve([]);
+    await done;
+    // Each call reverses a fresh copy, never the list a previous call reversed.
+    // After the initial (empty) report: docs done, blog done, final list.
+    expect(merged.slice(1)).to.deep.equal([
+      ['B', 'A'],
+      ['B', 'A'],
+      ['B', 'A'],
+    ]);
+  });
+
+  it('gives each tagged result its own source object', async () => {
+    const docsP = new ManualProvider('d');
+    const done = combineSearchProviders([{ source: docsSource, provider: docsP }]).search('lit', {
+      signal: new AbortController().signal,
+    });
+    docsP.last.d.resolve([{ title: 'A' }, { title: 'B' }]);
+    const [a, b] = await done;
+    expect(a.source).to.deep.equal(b.source);
+    expect(a.source).to.not.equal(b.source);
+  });
+
+  it('throws on duplicate source ids', () => {
+    const p = new ManualProvider('p');
+    expect(() =>
+      combineSearchProviders([
+        { source: docsSource, provider: p },
+        { source: { id: 'docs', name: 'Docs again' }, provider: p },
+      ]),
+    ).to.throw(/docs/);
+  });
+
   it('feeds SearchController sources and results as sources answer', async () => {
     const docsP = new ManualProvider('d');
     const blogP = new ManualProvider('b');

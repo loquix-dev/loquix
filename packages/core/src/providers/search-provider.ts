@@ -34,8 +34,10 @@ export interface SearchOptions {
   /**
    * Report progress before the returned promise settles: results so far and
    * the status of each source. For providers that search several sources;
-   * others ignore it. `SearchController` always passes it, and ignores calls
-   * made after the promise settled or after the search was superseded.
+   * others ignore it. `SearchController` always passes it. It ignores calls
+   * once it has handled the promise's result or the search was superseded. A
+   * call made after `resolve()` but before the controller handles the result
+   * still lands; the results the promise resolves with then replace it.
    */
   onProgress?(update: SearchProgress): void;
 }
