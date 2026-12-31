@@ -16,7 +16,7 @@ const meta: Meta = {
   argTypes: {
     value: { control: 'text' },
     mode: { control: 'select', options: ['plain', 'smart', 'auto'] },
-    state: { control: 'select', options: ['idle', 'searching'] },
+    state: { control: 'select', options: ['idle', 'searching', 'complete', 'error'] },
     placeholder: { control: 'text' },
     heading: { control: 'text' },
     answerContent: { control: 'text' },

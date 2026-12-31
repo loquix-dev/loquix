@@ -12,7 +12,7 @@ const meta: Meta = {
     value: { control: 'text' },
     mode: { control: 'select', options: ['plain', 'smart', 'auto'] },
     variant: { control: 'select', options: ['detached', 'integrated'] },
-    state: { control: 'select', options: ['idle', 'searching'] },
+    state: { control: 'select', options: ['idle', 'searching', 'complete', 'error'] },
     placeholder: { control: 'text' },
     heading: { control: 'text' },
     answerContent: { control: 'text' },

@@ -5,6 +5,7 @@ import type {
   SearchInputSize,
   SearchInputState,
   SearchAnswerState,
+  SearchState,
   SearchResult,
   SearchResultsLayout,
   SearchShortcut,
@@ -78,9 +79,21 @@ export class LoquixSearchDialog extends LitElement {
   @property({ type: String, reflect: true })
   size: SearchInputSize = 'md';
 
-  /** Lifecycle state shown in the dialog input and source strip. */
+  /**
+   * Lifecycle of the search, as `SearchController.state` reports it. The
+   * input and the source strip show progress while `searching`. Once the
+   * search settles (`complete` or `error`) the results region shows even with
+   * no results: "No results found." or the `error` message.
+   */
   @property({ type: String, reflect: true })
-  state: SearchInputState = 'idle';
+  state: SearchState = 'idle';
+
+  /**
+   * Why the search failed, shown in the results region while `state` is
+   * `error` and there are no results. Defaults to "Search failed.".
+   */
+  @property({ type: String })
+  error?: string;
 
   /** Placeholder text for both inputs. */
   @property({ type: String })
@@ -171,8 +184,9 @@ export class LoquixSearchDialog extends LitElement {
   resultsLayout: SearchResultsLayout = 'blended';
 
   /**
-   * Empty/error message for the built-in results list. When set, the results
-   * region stays visible with an empty `results` array so the message shows.
+   * Message for the built-in results list when there are no results. When
+   * set, the results region stays visible with an empty `results` array so
+   * the message shows. While `state` is `error`, `error` takes its place.
    */
   @property({ type: String, attribute: 'empty-text' })
   emptyText?: string;
@@ -325,13 +339,31 @@ export class LoquixSearchDialog extends LitElement {
     return this.state === 'searching' ? 'progress' : 'filters';
   }
 
+  /** What the inputs show: progress while searching, nothing otherwise. */
+  private _inputState(): SearchInputState {
+    return this.state === 'searching' ? 'searching' : 'idle';
+  }
+
+  /** The results list's message when there are no results to show. */
+  private _emptyText(): string | undefined {
+    if (this.state === 'error') {
+      return this.error ?? this._localize.term('searchResults.error');
+    }
+    return this.emptyText;
+  }
+
+  /** Whether the results region is worth showing with no results in it. */
+  private _showsEmptyResults(): boolean {
+    return this.state === 'complete' || this.state === 'error' || !!this.emptyText;
+  }
+
   private _renderTrigger() {
     return html`
       <loquix-search-input
         part="trigger"
         mode=${this.mode}
         size=${this.size}
-        state=${this.state}
+        state=${this._inputState()}
         .value=${this.value}
         placeholder=${this.placeholder ?? nothing}
         kbd=${this.kbd ?? nothing}
@@ -348,11 +380,12 @@ export class LoquixSearchDialog extends LitElement {
   private _renderAnswer() {
     if (this.hideAnswer) return nothing;
     const hasBuiltInAnswer =
-      this.answerState === 'generating' ||
-      this.answerState === 'error' ||
-      this.answerContent ||
-      this.answerSources.length > 0 ||
-      this.model;
+      this.answerState !== 'idle' &&
+      (this.answerState === 'generating' ||
+        this.answerState === 'error' ||
+        this.answerContent ||
+        this.answerSources.length > 0 ||
+        this.model);
 
     return html`
       <div part="answer" class="answer" ?hidden=${!hasBuiltInAnswer && !this._hasAnswerSlotContent}>
@@ -384,10 +417,14 @@ export class LoquixSearchDialog extends LitElement {
     if (this.hideResults) return nothing;
 
     return html`
-      <div part="results" class="results" ?hidden=${this.results.length === 0 && !this.emptyText}>
+      <div
+        part="results"
+        class="results"
+        ?hidden=${this.results.length === 0 && !this._showsEmptyResults()}
+      >
         <loquix-search-results
           layout=${this.resultsLayout}
-          empty-text=${this.emptyText ?? nothing}
+          empty-text=${this._emptyText() ?? nothing}
           .results=${this.results}
         ></loquix-search-results>
       </div>
@@ -425,7 +462,7 @@ export class LoquixSearchDialog extends LitElement {
           <loquix-search-input
             class="dialog-input"
             mode=${this.mode}
-            state=${this.state}
+            state=${this._inputState()}
             .value=${this.value}
             placeholder=${this.placeholder ?? nothing}
             kbd=${this.kbd ?? nothing}

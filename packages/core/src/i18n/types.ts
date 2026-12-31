@@ -226,6 +226,7 @@ export interface LoquixTranslations {
   'searchSources.allLabel': string;
   'searchSources.errorLabel': string;
   'searchResults.empty': string;
+  'searchResults.error': string;
   'searchResults.unknownSource': string;
   'searchResults.resultCount': string;
   'searchResults.resultCountOne': string;

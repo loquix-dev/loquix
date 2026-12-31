@@ -11,7 +11,7 @@ const meta: Meta = {
     content: { control: 'text' },
     model: { control: 'text' },
     generatedIn: { control: 'text' },
-    state: { control: 'select', options: ['complete', 'generating', 'error'] },
+    state: { control: 'select', options: ['idle', 'complete', 'generating', 'error'] },
     error: { control: 'text' },
     showCopy: { control: 'boolean' },
     showRegenerate: { control: 'boolean' },
