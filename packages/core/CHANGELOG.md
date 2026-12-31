@@ -1,5 +1,18 @@
 # @loquix/core
 
+## 0.9.0
+
+### Minor Changes
+
+- b9d8664: Add `UploadController.remove(attachmentId)`: stop the attachment's upload if it is queued, active or waiting on a retry, and forget its result and its error, so `results` and `state` no longer count it. Use it when the user takes an attachment out of the list; `cancel()` still leaves a completed or errored attachment in place.
+
+  A cancelled or removed upload that settles late no longer drops a newer upload of the same attachment from `activeCount`.
+
+### Patch Changes
+
+- 8942345: `SearchController`: `setQuery()` with a different query now aborts the search still in flight for the previous query, as `SearchOptions.signal` documents, so its results or error never show under the new query. `state` returns to `complete` (earlier results stay shown) or `idle` until the new search starts. A listener that calls `abort()` while `search()` or `ask()` notifies no longer lets the provider be called. `ask()` hands the provider a copy of the results instead of the array the `results` getter returns.
+- 7aa3e41: `UploadController` notifies once per change in three more places: `abortAll()` and `reset()` no longer notify twice when the state changes, and an upload that finishes (or fails for good) notifies once together with the state change it causes. `abortAll()` with nothing running no longer notifies.
+
 ## 0.8.0
 
 ### Minor Changes

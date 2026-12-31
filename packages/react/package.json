@@ -1,6 +1,6 @@
 {
   "name": "@loquix/react",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "React wrappers and hooks for @loquix/core",
   "license": "MIT",
   "repository": {
