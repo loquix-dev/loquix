@@ -130,6 +130,13 @@ const styles = css`
     display: none;
   }
 
+  .search-error {
+    padding: 16px 12px;
+    color: var(--loquix-error-color, #dc2626);
+    font-size: 0.8125rem;
+    text-align: center;
+  }
+
   .footer {
     border-top: 1px solid var(--loquix-border-subtle, var(--loquix-border-color, #e5e7eb));
     flex: 0 0 auto;

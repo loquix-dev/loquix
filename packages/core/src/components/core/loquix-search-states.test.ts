@@ -50,10 +50,14 @@ for (const tag of ['loquix-search-dialog', 'loquix-search-panel'] as const) {
     it('still prefers empty-text for a completed search', async () => {
       const el = await mount({ state: 'complete', 'empty-text': 'Nothing in the docs.' });
 
+      expect(region(el).hidden).to.be.false;
       expect(await emptyMessage(el)).to.equal('Nothing in the docs.');
     });
 
-    it('shows the error message for a failed search', async () => {
+    const errorBox = (el: SearchHost) =>
+      el.shadowRoot!.querySelector('[part="error"]') as HTMLElement | null;
+
+    it('announces the error message for a failed search', async () => {
       const el = await mount({
         state: 'error',
         error: 'Search timed out.',
@@ -61,27 +65,50 @@ for (const tag of ['loquix-search-dialog', 'loquix-search-panel'] as const) {
       });
 
       expect(region(el).hidden).to.be.false;
-      expect(await emptyMessage(el)).to.equal('Search timed out.');
+      const box = errorBox(el)!;
+      expect(box.getAttribute('role')).to.equal('alert');
+      expect(box.textContent?.trim()).to.equal('Search timed out.');
+      // Not the muted empty state of the results list.
+      expect(list(el)).to.be.null;
     });
 
     it('falls back to "Search failed." for a failed search without a message', async () => {
       const el = await mount({ state: 'error' });
 
-      expect(await emptyMessage(el)).to.equal('Search failed.');
+      expect(errorBox(el)!.textContent?.trim()).to.equal('Search failed.');
+    });
+
+    it('falls back to "Search failed." for an empty message too', async () => {
+      const el = await mount({}, { state: 'error', error: '' });
+
+      expect(errorBox(el)!.textContent?.trim()).to.equal('Search failed.');
     });
 
     it('takes error as a property', async () => {
       const el = await mount({}, { state: 'error', error: 'Boom' });
 
       expect(el.getAttribute('error')).to.be.null;
-      expect(await emptyMessage(el)).to.equal('Boom');
+      expect(errorBox(el)!.textContent?.trim()).to.equal('Boom');
     });
 
-    it('shows results, not the error text, when a failed state still has results', async () => {
+    it('shows results, not the error, when a failed state still has results', async () => {
       const el = await mount({ state: 'error', error: 'Boom' }, { results });
 
       expect(region(el).hidden).to.be.false;
+      expect(errorBox(el)).to.be.null;
       expect(list(el).shadowRoot!.querySelector('[part="empty"]')).to.be.null;
+    });
+
+    it('shows no error outside the error state', async () => {
+      const el = await mount({ state: 'complete', error: 'Boom' });
+
+      expect(errorBox(el)).to.be.null;
+    });
+
+    it('keeps the results region hidden while searching with nothing to show', async () => {
+      const el = await mount({ state: 'searching' });
+
+      expect(region(el).hidden).to.be.true;
     });
 
     it('keeps the input and the source strip at idle once the search settles', async () => {

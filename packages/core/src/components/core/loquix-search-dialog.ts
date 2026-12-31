@@ -48,6 +48,7 @@ const TRIGGER_FOCUS_SUPPRESS_MS = CLOSE_ANIMATION_MS + 160;
  * @csspart body - Scrollable answer/results area.
  * @csspart answer - Built-in or slotted answer region.
  * @csspart results - Built-in results region, including its empty state.
+ * @csspart error - Why the search failed, shown in the results region while `state` is `error`.
  * @csspart footer - Dialog footer area.
  *
  * @slot trigger-prefix - Prefix content for the page-level trigger input.
@@ -89,8 +90,9 @@ export class LoquixSearchDialog extends LitElement {
   state: SearchState = 'idle';
 
   /**
-   * Why the search failed, shown in the results region while `state` is
-   * `error` and there are no results. Defaults to "Search failed.".
+   * Why the search failed, announced in the results region (`part="error"`,
+   * `role="alert"`) while `state` is `error` and there are no results. An
+   * empty or missing message shows "Search failed.".
    */
   @property({ type: String })
   error?: string;
@@ -344,12 +346,10 @@ export class LoquixSearchDialog extends LitElement {
     return this.state === 'searching' ? 'searching' : 'idle';
   }
 
-  /** The results list's message when there are no results to show. */
-  private _emptyText(): string | undefined {
-    if (this.state === 'error') {
-      return this.error ?? this._localize.term('searchResults.error');
-    }
-    return this.emptyText;
+  /** The failure to show in place of the results, or null when there is none. */
+  private _searchError(): string | null {
+    if (this.state !== 'error' || this.results.length > 0) return null;
+    return this.error || this._localize.term('searchResults.error');
   }
 
   /** Whether the results region is worth showing with no results in it. */
@@ -415,6 +415,7 @@ export class LoquixSearchDialog extends LitElement {
 
   private _renderResults() {
     if (this.hideResults) return nothing;
+    const searchError = this._searchError();
 
     return html`
       <div
@@ -422,11 +423,13 @@ export class LoquixSearchDialog extends LitElement {
         class="results"
         ?hidden=${this.results.length === 0 && !this._showsEmptyResults()}
       >
-        <loquix-search-results
-          layout=${this.resultsLayout}
-          empty-text=${this._emptyText() ?? nothing}
-          .results=${this.results}
-        ></loquix-search-results>
+        ${searchError === null
+          ? html`<loquix-search-results
+              layout=${this.resultsLayout}
+              empty-text=${this.emptyText ?? nothing}
+              .results=${this.results}
+            ></loquix-search-results>`
+          : html`<div part="error" class="search-error" role="alert">${searchError}</div>`}
       </div>
     `;
   }

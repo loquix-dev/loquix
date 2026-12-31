@@ -11651,6 +11651,10 @@
               "name": "results"
             },
             {
+              "description": "Why the search failed, shown in the results region while `state` is `error`.",
+              "name": "error"
+            },
+            {
               "description": "Dialog footer area.",
               "name": "footer"
             }
@@ -11740,7 +11744,7 @@
               "type": {
                 "text": "string | undefined"
               },
-              "description": "Why the search failed, shown in the results region while `state` is\n`error` and there are no results. Defaults to \"Search failed.\".",
+              "description": "Why the search failed, announced in the results region (`part=\"error\"`,\n`role=\"alert\"`) while `state` is `error` and there are no results. An\nempty or missing message shows \"Search failed.\".",
               "attribute": "error"
             },
             {
@@ -12194,14 +12198,14 @@
             },
             {
               "kind": "method",
-              "name": "_emptyText",
+              "name": "_searchError",
               "privacy": "private",
               "return": {
                 "type": {
-                  "text": "string | undefined"
+                  "text": "string | null"
                 }
               },
-              "description": "The results list's message when there are no results to show."
+              "description": "The failure to show in place of the results, or null when there is none."
             },
             {
               "kind": "method",
@@ -12309,7 +12313,7 @@
               "type": {
                 "text": "string | undefined"
               },
-              "description": "Why the search failed, shown in the results region while `state` is\n`error` and there are no results. Defaults to \"Search failed.\".",
+              "description": "Why the search failed, announced in the results region (`part=\"error\"`,\n`role=\"alert\"`) while `state` is `error` and there are no results. An\nempty or missing message shows \"Search failed.\".",
               "fieldName": "error"
             },
             {
@@ -13098,6 +13102,10 @@
               "name": "results"
             },
             {
+              "description": "Why the search failed, shown in the results region while `state` is `error`.",
+              "name": "error"
+            },
+            {
               "description": "Query suggestion area.",
               "name": "suggestions"
             },
@@ -13202,7 +13210,7 @@
               "type": {
                 "text": "string | undefined"
               },
-              "description": "Why the search failed, shown in the results region while `state` is\n`error` and there are no results. Defaults to \"Search failed.\".",
+              "description": "Why the search failed, announced in the results region (`part=\"error\"`,\n`role=\"alert\"`) while `state` is `error` and there are no results. An\nempty or missing message shows \"Search failed.\".",
               "attribute": "error"
             },
             {
@@ -13572,14 +13580,14 @@
             },
             {
               "kind": "method",
-              "name": "_emptyText",
+              "name": "_searchError",
               "privacy": "private",
               "return": {
                 "type": {
-                  "text": "string | undefined"
+                  "text": "string | null"
                 }
               },
-              "description": "The results list's message when there are no results to show."
+              "description": "The failure to show in place of the results, or null when there is none."
             },
             {
               "kind": "method",
@@ -13709,7 +13717,7 @@
               "type": {
                 "text": "string | undefined"
               },
-              "description": "Why the search failed, shown in the results region while `state` is\n`error` and there are no results. Defaults to \"Search failed.\".",
+              "description": "Why the search failed, announced in the results region (`part=\"error\"`,\n`role=\"alert\"`) while `state` is `error` and there are no results. An\nempty or missing message shows \"Search failed.\".",
               "fieldName": "error"
             },
             {
