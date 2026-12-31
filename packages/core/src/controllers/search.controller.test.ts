@@ -918,7 +918,10 @@ describe('SearchController: progress', () => {
     const counter = countNotifications(controller);
 
     report(lastCall(provider), {
-      sources: [{ ...docs, status: 'done', count: 1 }, { ...blog, status: 'running' }],
+      sources: [
+        { ...docs, status: 'done', count: 1 },
+        { ...blog, status: 'running' },
+      ],
       results: [{ title: 'Docs hit', source: docs }],
     });
 
@@ -945,7 +948,10 @@ describe('SearchController: progress', () => {
     const done = controller.search('lit');
     const call = lastCall(provider);
     report(call, {
-      sources: [{ ...docs, status: 'done', count: 1 }, { ...blog, status: 'running' }],
+      sources: [
+        { ...docs, status: 'done', count: 1 },
+        { ...blog, status: 'running' },
+      ],
       results: [{ title: 'partial' }],
     });
     call.deferred.resolve([{ title: 'final' }]);
@@ -989,7 +995,10 @@ describe('SearchController: progress', () => {
     const done = controller.search('lit');
     const call = lastCall(provider);
     report(call, {
-      sources: [{ ...docs, status: 'done', count: 1 }, { ...blog, status: 'running' }],
+      sources: [
+        { ...docs, status: 'done', count: 1 },
+        { ...blog, status: 'running' },
+      ],
       results: [{ title: 'partial' }],
     });
     call.deferred.reject(new Error('boom'));

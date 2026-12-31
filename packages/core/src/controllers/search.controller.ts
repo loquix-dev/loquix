@@ -1,9 +1,5 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
-import type {
-  AskResponse,
-  SearchProgress,
-  SearchProvider,
-} from '../providers/search-provider.js';
+import type { AskResponse, SearchProgress, SearchProvider } from '../providers/search-provider.js';
 import type { SearchResult, SearchSource, Source } from '../types/index.js';
 import { ChangeNotifier, isControllerHost } from '../utility/change-notifier.js';
 import { StreamingController, sanitizeTimeoutMs } from './streaming.controller.js';

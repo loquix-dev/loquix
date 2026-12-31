@@ -45,7 +45,7 @@ describe('useSearch', () => {
     expect(hook.current.sources.map(s => s.status)).toEqual(['done']);
   });
 
-    it('streams an answer', async () => {
+  it('streams an answer', async () => {
     const search = fakeSearch();
     const { result: hook } = renderHook(() => useSearch(search.provider, { debounce: 0 }));
     await act(() => hook.current.ask('cats'));

@@ -184,27 +184,28 @@ export function combineSearchProviders(
             }, timeout);
           }
 
-          new Promise<SearchResult[]>(res => res(entry.provider.search(query, { signal: inner.signal })))
-            .then(
-              results => {
-                if (finished || run.status !== 'running') return;
-                clearTimeout(timers[index]);
-                const tagged = (Array.isArray(results) ? results : []).map(result =>
-                  result.source ? result : { ...result, source: run.identity },
-                );
-                run.status = 'done';
-                run.results = tagged;
-                run.count = tagged.length;
-                run.duration = durationLabel(performance.now() - startedAt);
-                report();
-                settleIfAllDone();
-              },
-              error => {
-                if (finished || run.status !== 'running') return;
-                clearTimeout(timers[index]);
-                fail(index, error, startedAt);
-              },
-            );
+          new Promise<SearchResult[]>(res =>
+            res(entry.provider.search(query, { signal: inner.signal })),
+          ).then(
+            results => {
+              if (finished || run.status !== 'running') return;
+              clearTimeout(timers[index]);
+              const tagged = (Array.isArray(results) ? results : []).map(result =>
+                result.source ? result : { ...result, source: run.identity },
+              );
+              run.status = 'done';
+              run.results = tagged;
+              run.count = tagged.length;
+              run.duration = durationLabel(performance.now() - startedAt);
+              report();
+              settleIfAllDone();
+            },
+            error => {
+              if (finished || run.status !== 'running') return;
+              clearTimeout(timers[index]);
+              fail(index, error, startedAt);
+            },
+          );
         });
       });
     },

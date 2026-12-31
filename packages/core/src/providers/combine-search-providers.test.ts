@@ -73,9 +73,7 @@ describe('combineSearchProviders', () => {
 
   it('is named Combined unless told otherwise', () => {
     const p = new ManualProvider('x');
-    expect(combineSearchProviders([{ source: docsSource, provider: p }]).name).to.equal(
-      'Combined',
-    );
+    expect(combineSearchProviders([{ source: docsSource, provider: p }]).name).to.equal('Combined');
     expect(
       combineSearchProviders([{ source: docsSource, provider: p }], { name: 'Everything' }).name,
     ).to.equal('Everything');
