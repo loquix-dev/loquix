@@ -1,5 +1,16 @@
 # @loquix/react
 
+## 0.10.0
+
+### Minor Changes
+
+- 18c72b6: `useSearch` returns `sources`: the sources a provider that searches several of them reports, with their status.
+
+### Patch Changes
+
+- Updated dependencies [18c72b6]
+  - @loquix/core@0.10.0
+
 ## 0.9.0
 
 ### Minor Changes
